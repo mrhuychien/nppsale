@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest"
 import { readFileSync } from "node:fs"
-import { soChiTietNoNcc, type TraTienNo } from "@/lib/payables/so-chi-tiet-ncc"
-import { tongNoNcc, type DongSoNoNcc, type LoaiDongNoNcc } from "@/lib/payables/so-no-ncc"
+import { soChiTietNoNcc, lucTheoNgayChungTu, type TraTienNo } from "@/lib/payables/so-chi-tiet-ncc"
+import { tongNoNcc, ghepChungTu, type DongSoNoNcc, type LoaiDongNoNcc } from "@/lib/payables/so-no-ncc"
+import { vnDateKey } from "@/lib/orders/status-tone"
 
 /**
  * Chủ nhà 08/11/2026: "phần chi tiết công nợ từng ncc chưa có dư nợ sau mỗi giao dịch, kiểm tra xem phần tiền thanh
@@ -226,5 +227,88 @@ describe("màn chi tiết NCC: tab Công nợ là sổ chi tiết", () => {
     expect(s).toContain('loiTraTien = errorMessage(e, "Không đọc được các lần trả tiền NCC")')
     expect(s).toContain("{traTienLoi && (")
     expect(s).toContain("Math.abs(soChiTiet.duNoCuoi - tongNo) >= 1")
+  })
+})
+
+/**
+ * Chủ nhà 28/11/2026 (ảnh tab Công nợ chi tiết NCC trên điện thoại): "Phần lịch sử giao dịch và công nợ ncc. Đơn hàng nhập
+ * tính theo ngày tháng nhập chứ ko sắp xếp theo ngày tháng hoàn thành". Khoản nợ của phiếu nhập sinh ra LÚC HOÀN THÀNH
+ * (`payables.created_at`): PN-0192 ngày nhập 20/11 mà 28/11 mới hoàn thành từng đứng ở 28/11 (giữa PN-0229 và PN-0168),
+ * dư nợ chạy sai thứ tự. Nay theo NGÀY CHỨNG TỪ: ngày nhập `invoice_date`, ngày trả NCC `return_date`.
+ */
+describe("sổ chi tiết công nợ NCC: phiếu nhập theo NGÀY NHẬP, không theo lúc hoàn thành", () => {
+  const nhap = (id: string, ma: string, amount: number, ngay: string, hoanThanh: string, paid = 0) =>
+    ({ ...khoan(id, "phieu-nhap", ma, amount, paid, hoanThanh), ngayChungTu: ngay })
+
+  it("phiếu nháp hoàn thành trễ đứng ở NGÀY NHẬP của nó; dư nợ sau từng giao dịch tính theo thứ tự ấy", () => {
+    const no = [
+      nhap("pn168", "PN-0168", 14775000, "2026-11-12", "2026-11-12T03:00:00Z", 5000000),
+      nhap("pn192", "PN-0192", 4000000, "2026-11-20", "2026-11-28T02:00:00Z"),
+      nhap("pn229", "PN-0229", 8000000, "2026-11-28", "2026-11-28T03:00:00Z"),
+    ]
+    const s = soChiTietNoNcc(no, [tra("pp1", "pn168", 5000000, "2026-11-25T03:00:00Z")])
+    // Mới trước: PN-0229 (28/11) · trả tiền (25/11) · PN-0192 (20/11 — ngày nhập, KHÔNG phải 28/11) · PN-0168 (12/11).
+    expect(s.dong.map((d) => d.ma)).toEqual(["PN-0229", "PN-0168", "PN-0192", "PN-0168"])
+    expect(s.dong.map((d) => d.loai)).toEqual(["phieu-nhap", "tra-tien", "phieu-nhap", "phieu-nhap"])
+    expect(s.dong.map((d) => d.duNo)).toEqual([21775000, 13775000, 18775000, 14775000])
+    const pn192 = s.dong.find((d) => d.ma === "PN-0192")!
+    expect(vnDateKey(new Date(pn192.luc)), "ngày hiện trên dòng = ngày nhập").toBe("2026-11-20")
+    expect(s.duNoCuoi).toBe(tongNoNcc(no))
+  })
+
+  it("hoàn thành ĐÚNG ngày nhập → giữ giờ thật (thứ tự trong ngày với lần trả tiền như đã xảy ra)", () => {
+    const no = [nhap("pna", "PN-A", 1000000, "2026-11-28", "2026-11-28T02:00:00Z", 300000)] // 09:00 giờ VN
+    const s = soChiTietNoNcc(no, [tra("ppa", "pna", 300000, "2026-11-28T03:00:00Z")]) // 10:00 giờ VN
+    expect(s.dong.map((d) => d.loai)).toEqual(["tra-tien", "phieu-nhap"])
+    expect(s.dong.find((d) => d.loai === "phieu-nhap")!.luc).toBe("2026-11-28T02:00:00Z")
+  })
+
+  it("phiếu trả NCC theo NGÀY TRẢ; nợ đầu kỳ / công nợ lập tay (không có phiếu) theo lúc ghi như cũ", () => {
+    const no = [
+      { ...khoan("dk", "dau-ky", "Nợ đầu kỳ", 500000, 0, "2026-11-26T03:00:00Z"), ngayChungTu: null },
+      khoan("tay", "lap-tay", "TAY-1", 200000, 0, "2026-11-18T03:00:00Z"),
+      nhap("pnb", "PN-B", 1000000, "2026-11-10", "2026-11-10T03:00:00Z"),
+      { ...khoan("tn", "tra-ncc", "PTNCC-1", -300000, 0, "2026-11-27T03:00:00Z", "open"), ngayChungTu: "2026-11-15" },
+    ]
+    const s = soChiTietNoNcc(no, [])
+    expect(s.dong.map((d) => d.ma)).toEqual(["TAY-1", "PTNCC-1", "PN-B", "Nợ đầu kỳ"])
+    expect(vnDateKey(new Date(s.dong[1].luc))).toBe("2026-11-15")
+    expect(s.dong[0].luc).toBe("2026-11-18T03:00:00Z")
+  })
+
+  it("khoản đã trả mà không có phiếu chi đi ngay sau khoản ấy — cùng ngày nhập", () => {
+    const no = [nhap("pnc", "PN-C", 1000000, "2026-11-05", "2026-11-28T02:00:00Z", 1000000)]
+    const s = soChiTietNoNcc(no, [])
+    expect(s.dong.map((d) => d.loai)).toEqual(["tra-san", "phieu-nhap"])
+    expect(s.dong.every((d) => vnDateKey(new Date(d.luc)) === "2026-11-05")).toBe(true)
+  })
+
+  it("lucTheoNgayChungTu: cùng ngày (giờ VN) giữ giờ thật; khác ngày → 12:00 giờ VN của ngày chứng từ; thiếu / sai → lúc ghi", () => {
+    expect(lucTheoNgayChungTu("2026-11-20", "2026-11-28T02:00:00Z")).toBe("2026-11-20T05:00:00.000Z")
+    expect(lucTheoNgayChungTu("2026-11-28", "2026-11-28T02:00:00Z")).toBe("2026-11-28T02:00:00Z")
+    // 01:00 giờ VN ngày 28 = 18:00Z ngày 27: cùng ngày 28 theo giờ VN.
+    expect(lucTheoNgayChungTu("2026-11-28", "2026-11-27T18:00:00Z")).toBe("2026-11-27T18:00:00Z")
+    expect(lucTheoNgayChungTu("2026-11-27", "2026-11-27T18:00:00Z")).toBe("2026-11-27T05:00:00.000Z")
+    expect(lucTheoNgayChungTu(null, "2026-11-28T02:00:00Z")).toBe("2026-11-28T02:00:00Z")
+    expect(lucTheoNgayChungTu("ngày lạ", "2026-11-28T02:00:00Z")).toBe("2026-11-28T02:00:00Z")
+    // Ngày thiếu ("2026-11") — Date.parse vẫn hiểu thành 01/11: không được dời khoản về ngày bịa.
+    expect(lucTheoNgayChungTu("2026-11", "2026-11-28T02:00:00Z")).toBe("2026-11-28T02:00:00Z")
+  })
+
+  it("ghepChungTu mang ngày nhập / ngày trả của phiếu sang dòng nợ; đọc phiếu kèm invoice_date / return_date", () => {
+    const rows = [
+      { id: "p1", amount: 100, paid: 0, status: "open", due_date: null, created_at: "2026-11-28T02:00:00Z", invoice_number: null, opening_balance: false, notes: null },
+      { id: "p2", amount: -50, paid: 0, status: "open", due_date: null, created_at: "2026-11-28T02:00:00Z", invoice_number: null, opening_balance: false, notes: null },
+      { id: "p3", amount: 70, paid: 0, status: "open", due_date: null, created_at: "2026-11-28T02:00:00Z", invoice_number: null, opening_balance: true, notes: null },
+    ]
+    const g = ghepChungTu(
+      rows,
+      [{ id: "pi1", payable_id: "p1", receipt_code: "PN-1", invoice_date: "2026-11-20" }],
+      [{ id: "sr1", payable_credit_id: "p2", return_code: "PTNCC-1", return_date: "2026-11-21" }]
+    )
+    expect(g.map((r) => r.ngayChungTu)).toEqual(["2026-11-20", "2026-11-21", null])
+    const src = doc("src/lib/payables/so-no-ncc.ts")
+    expect(src).toContain('select("id, payable_id, receipt_code, invoice_date"')
+    expect(src).toContain('select("id, payable_credit_id, return_code, return_date"')
   })
 })

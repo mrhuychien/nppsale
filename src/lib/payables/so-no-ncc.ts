@@ -37,6 +37,8 @@ export interface DongSoNoNcc extends DongNoNcc {
   /** Trang chứng từ gốc — phiếu nhập, phiếu trả NCC, hoặc chính khoản nợ. */
   href: string
   conLai: number
+  /** Ngày chứng từ ("YYYY-MM-DD") — xem `ChungTuNo.ngay`. Thiếu = theo `created_at`. */
+  ngayChungTu?: string | null
 }
 
 export const NHAN_LOAI_NO_NCC: Record<LoaiDongNoNcc, string> = {
@@ -104,8 +106,10 @@ export function duNoHienTaiCuaNcc(duNo: ReadonlyMap<string, NoTheoNcc> | null, s
   return duNo.get(supplierId)?.conNo ?? 0
 }
 
-type PhieuNhapCuaNo = { id: string; payable_id: string | null; receipt_code: string | null }
-type PhieuTraCuaNo = { id: string; payable_credit_id: string | null; return_code: string | null }
+/** `invoice_date` = NGÀY NHẬP của phiếu (ô "Ngày nhập" ở POS / màn lập phiếu) — khác lúc hoàn thành (`payables.created_at`). */
+type PhieuNhapCuaNo = { id: string; payable_id: string | null; receipt_code: string | null; invoice_date?: string | null }
+/** `return_date` = ngày trả hàng NCC ghi trên phiếu. */
+type PhieuTraCuaNo = { id: string; payable_credit_id: string | null; return_code: string | null; return_date?: string | null }
 /** Phiếu chi trả NCC còn tiền trả trước — dòng nợ `prepay_payable_id` (mig 242). */
 type PhieuChiCuaNo = { id: string; prepay_payable_id: string | null; code: string }
 
@@ -118,6 +122,12 @@ export interface ChungTuNo {
   href: string
   /** Số hoá đơn của NCC gõ trên phiếu nhập (`payables.invoice_number`) — chỉ khi khác mã chứng từ. */
   soHdNcc: string | null
+  /**
+   * NGÀY CHỨNG TỪ ("YYYY-MM-DD"): ngày nhập của phiếu nhập, ngày trả của phiếu trả NCC. Khoản không có phiếu (nợ đầu kỳ,
+   * công nợ lập tay, trả trước) → null: theo lúc ghi. Chủ nhà 28/11/2026: phiếu nhập "tính theo ngày tháng nhập chứ ko sắp
+   * xếp theo ngày tháng hoàn thành" — dòng nợ của phiếu sinh ra LÚC HOÀN THÀNH (`payables.created_at`).
+   */
+  ngay?: string | null
 }
 
 /**
@@ -134,10 +144,14 @@ export function chungTuCuaNo(
   const n = nhap.get(r.id)
   if (n) {
     const ma = n.receipt_code || hd || "Phiếu nhập"
-    return { loai: "phieu-nhap", ma, href: `/purchasing/receipts/${n.id}`, soHdNcc: hd && hd !== ma ? hd : null }
+    return { loai: "phieu-nhap", ma, href: `/purchasing/receipts/${n.id}`, soHdNcc: hd && hd !== ma ? hd : null, ngay: n.invoice_date ?? null }
   }
   const t = tra.get(r.id)
-  if (t) return { loai: "tra-ncc", ma: t.return_code || hd || "Trả NCC", href: `/purchase-returns/${t.id}`, soHdNcc: null }
+  if (t) {
+    return {
+      loai: "tra-ncc", ma: t.return_code || hd || "Trả NCC", href: `/purchase-returns/${t.id}`, soHdNcc: null, ngay: t.return_date ?? null,
+    }
+  }
   const c = truoc.get(r.id)
   if (c) return { loai: "tra-truoc", ma: c.code || hd || "Trả trước", href: `/finance/phieu-chi-ncc/${c.id}`, soHdNcc: null }
   return {
@@ -168,7 +182,7 @@ export function ghepChungTu(
   const { nhap, tra, truoc } = theoNo(phieuNhap, phieuTra, phieuChi)
   return rows.map((r) => {
     const c = chungTuCuaNo(r, nhap, tra, truoc)
-    return { ...r, loai: c.loai, ma: c.ma, href: c.href, conLai: so(r.amount) - so(r.paid) }
+    return { ...r, loai: c.loai, ma: c.ma, href: c.href, conLai: so(r.amount) - so(r.paid), ngayChungTu: c.ngay ?? null }
   })
 }
 
@@ -182,14 +196,14 @@ export async function docPhieuCuaNo(
       [...ids],
       (lo, from, to) =>
         // audit-ok: docTheoLoId tự ném lỗi (res.error → throw); docSoNoNcc / docChungTuNoNcc bắt.
-        sb.from("purchase_invoices").select("id, payable_id, receipt_code", { count: "exact" }).in("payable_id", lo).order("id").range(from, to),
+        sb.from("purchase_invoices").select("id, payable_id, receipt_code, invoice_date", { count: "exact" }).in("payable_id", lo).order("id").range(from, to),
       "phiếu nhập của NCC"
     ),
     docTheoLoId<PhieuTraCuaNo>(
       [...ids],
       (lo, from, to) =>
         // audit-ok: docTheoLoId tự ném lỗi (res.error → throw); docSoNoNcc / docChungTuNoNcc bắt.
-        sb.from("supplier_returns").select("id, payable_credit_id, return_code", { count: "exact" }).in("payable_credit_id", lo).order("id").range(from, to),
+        sb.from("supplier_returns").select("id, payable_credit_id, return_code, return_date", { count: "exact" }).in("payable_credit_id", lo).order("id").range(from, to),
       "phiếu trả NCC"
     ),
     /* ⚠ Bảng mới (mig 242) đọc RIÊNG và nuốt lỗi: sổ chưa chạy 242 thì dòng trả trước chỉ hiện như công nợ lập tay. */

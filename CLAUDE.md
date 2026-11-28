@@ -181,6 +181,15 @@ Chủ nhà 08/11/2026: *"Phần công nợ NCC : Công nợ chưa có cột dư 
   (tiền thật), dòng "Trả trước NCC" của phiếu chi KHÔNG là dòng sổ (đếm hai lần); `paid` lớn hơn tổng phiếu của khoản (nợ đầu kỳ
   nhập sẵn, dữ liệu cũ) → dòng "Đã thanh toán — không có phiếu chi" — nhờ vậy dư nợ cuối sổ = `tongNoNcc`. Đọc lần trả hỏng /
   dư cuối lệch đầu tab → báo đỏ / vàng.
+- **Phiếu nhập trong sổ theo NGÀY NHẬP, không theo lúc hoàn thành** (chủ nhà 28/11/2026, ảnh tab Công nợ trên điện thoại: *"Phần
+  lịch sử giao dịch và công nợ ncc. Đơn hàng nhập tính theo ngày tháng nhập chứ ko sắp xếp theo ngày tháng hoàn thành"*): khoản nợ
+  của phiếu sinh ra LÚC HOÀN THÀNH (`payables.created_at`) — phiếu nháp ngày nhập 20/11 mà 28/11 mới hoàn thành từng đứng ở
+  28/11, dư nợ chạy sai thứ tự. Ngày + thứ tự + dư nợ theo NGÀY CHỨNG TỪ: `docPhieuCuaNo` đọc thêm `purchase_invoices.invoice_date`
+  (ô "Ngày nhập" của POS / màn lập phiếu) và `supplier_returns.return_date` → `ChungTuNo.ngay` → `DongSoNoNcc.ngayChungTu` →
+  `lucTheoNgayChungTu`: hoàn thành đúng ngày ấy (giờ VN) giữ giờ thật, khác ngày → 12:00 giờ VN của ngày chứng từ (như máy chủ đặt
+  cho phiếu chi ghi lùi ngày — `chi_tra_ncc`); nợ đầu kỳ / lập tay theo lúc ghi. Cùng ngày với tab Lịch sử giao dịch
+  (`lichSuGiaoDich`), danh sách Phiếu nhập, ô "Giá trị nhập tháng này" — những chỗ ấy vốn đã theo `invoice_date`. Sổ giả e2e trả
+  đủ cột bất kể `select` → bài e2e soát chính câu gửi đi (`e2e/so-chi-tiet-no-ncc.spec.ts`).
 - Ba đường trả NCC đều trừ nợ: Phiếu chi loại "Trả NCC" + nút "Chi trả NCC" (`chi_tra_ncc`, mig 242), "Ghi trả" một khoản
   (`record_payable_payment`, mig 167). Phiếu chi loại **"Chi phí" KHÔNG trừ nợ NCC** — trả tiền hàng mà lập nhầm loại ấy thì nợ
   không giảm. Khám trên sổ thật (chỉ đọc, MỘT câu): `supabase/diagnostics/kham_tra_tien_ncc.sql` — dư nợ + tiền trả theo đường

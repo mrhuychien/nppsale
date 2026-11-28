@@ -1,5 +1,6 @@
 import { NHAN_HINH_THUC } from "@/lib/suppliers/chi-tiet"
 import { formatCurrency } from "@/lib/utils"
+import { vnDateKey } from "@/lib/orders/status-tone"
 import type { DongSoNoNcc, LoaiDongNoNcc } from "./so-no-ncc"
 
 /**
@@ -19,6 +20,11 @@ import type { DongSoNoNcc, LoaiDongNoNcc } from "./so-no-ncc"
  *   cũ — mig 167) → một dòng "Đã thanh toán — không có phiếu chi" ngay sau khoản ấy. Nhờ vậy dư nợ cuối = Σ(amount − paid)
  *   = `tongNoNcc` của cả sổ, không phụ thuộc dữ liệu cũ có đủ phiếu hay không.
  * ⚠ Nợ đầu kỳ đứng ĐẦU sổ dù nhập sau (số dư mang sang là điểm xuất phát), như `_don_tra_truoc_ncc` trừ nó trước.
+ * ⚠ PHIẾU NHẬP THEO NGÀY NHẬP, không theo lúc hoàn thành (chủ nhà 28/11/2026: "Đơn hàng nhập tính theo ngày tháng nhập chứ
+ *   ko sắp xếp theo ngày tháng hoàn thành"): khoản nợ của phiếu sinh ra LÚC HOÀN THÀNH (`payables.created_at`) — phiếu nháp
+ *   ngày nhập 20/11 mà 28/11 mới hoàn thành từng đứng ở 28/11, dư nợ chạy sai thứ tự. Nay ngày + thứ tự + dư nợ theo NGÀY
+ *   CHỨNG TỪ (`ngayChungTu`: ngày nhập `invoice_date` / ngày trả `return_date`) — cùng ngày với tab Lịch sử giao dịch, danh
+ *   sách Phiếu nhập, ô "Giá trị nhập tháng này". Xem `lucTheoNgayChungTu`.
  */
 
 /** Một lần trả tiền vào MỘT khoản nợ (`payable_payments`). `supplier_payment_id` = phần của phiếu chi NCC (mig 242). */
@@ -77,6 +83,21 @@ const moc = (iso: string) => {
 }
 const hinhThuc = (m: string | null | undefined) => (m && NHAN_HINH_THUC[m] ? ` · ${NHAN_HINH_THUC[m]}` : "")
 
+/**
+ * Lúc đặt một khoản nợ trong sổ theo NGÀY CHỨNG TỪ `ngay` ("YYYY-MM-DD", giờ VN). Hoàn thành ĐÚNG ngày ấy → giữ giờ thật
+ * (`lucGhi` — thứ tự trong ngày với phiếu chi đúng như đã xảy ra); hoàn thành ngày khác (phiếu nháp hoàn thành sau, phiếu
+ * ghi lùi ngày) → 12:00 giờ VN của ngày chứng từ — cùng quy ước máy chủ đặt cho phiếu chi ghi lùi ngày (`chi_tra_ncc`,
+ * mig 242). Không có / sai ngày → `lucGhi` như cũ.
+ */
+export function lucTheoNgayChungTu(ngay: string | null | undefined, lucGhi: string): string {
+  const d = (ngay ?? "").slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return lucGhi
+  const t = Date.parse(lucGhi)
+  if (!Number.isNaN(t) && vnDateKey(new Date(t)) === d) return lucGhi
+  const trua = Date.parse(`${d}T12:00:00+07:00`)
+  return Number.isNaN(trua) ? lucGhi : new Date(trua).toISOString()
+}
+
 function trangThaiKhoan(r: Pick<DongSoNoNcc, "status" | "amount" | "loai">): DongSoChiTietNcc["trangThai"] {
   if (so(r.amount) < 0) return { nhan: "Trừ vào nợ", tone: "success" }
   if (r.status === "paid") return { nhan: "Đã thanh toán", tone: "success" }
@@ -104,11 +125,13 @@ export function soChiTietNoNcc(
   for (const r of no) {
     const dauKy = r.loai === "dau-ky"
     const amt = so(r.amount)
+    /* Phiếu nhập / phiếu trả NCC theo NGÀY CHỨNG TỪ, không theo lúc hoàn thành (chủ nhà 28/11/2026). */
+    const luc = lucTheoNgayChungTu(r.ngayChungTu, r.created_at)
     /* Dòng trả trước của phiếu chi không phải khoản nợ — tiền của nó đi theo dòng phiếu chi. */
     if (r.loai !== "tra-truoc" && amt !== 0) {
       const conLai = so(r.amount) - so(r.paid)
       viec.push({
-        id: `no-${r.id}`, loai: r.loai, luc: r.created_at, ma: r.ma, href: r.href, dienGiai: DIEN_GIAI_KHOAN[r.loai],
+        id: `no-${r.id}`, loai: r.loai, luc, ma: r.ma, href: r.href, dienGiai: DIEN_GIAI_KHOAN[r.loai],
         tang: Math.max(amt, 0), giam: Math.max(-amt, 0), trangThai: trangThaiKhoan(r),
         conLai: amt > 0 && r.status !== "paid" && conLai > 0 ? conLai : undefined,
         dauKy, thu: 0,
@@ -117,7 +140,7 @@ export function soChiTietNoNcc(
     const traSan = tron(so(r.paid) - (daTraTheoKhoan.get(r.id) ?? 0))
     if (Math.abs(traSan) >= 0.5) {
       viec.push({
-        id: `san-${r.id}`, loai: "tra-san", luc: r.created_at, ma: r.ma, href: `/payables/${r.id}`,
+        id: `san-${r.id}`, loai: "tra-san", luc, ma: r.ma, href: `/payables/${r.id}`,
         dienGiai: "Đã thanh toán — không có phiếu chi", tang: Math.max(-traSan, 0), giam: Math.max(traSan, 0),
         trangThai: { nhan: "Đã thanh toán", tone: "success" }, dauKy, thu: 1,
       })

@@ -77,7 +77,7 @@ describe("màn Công nợ NCC: cột chứng từ hiện mã phiếu nhập", ()
 
   it("dòng của phiếu nhập: mã PN-, số HĐ NCC thành dòng phụ (trống thì không có)", () => {
     expect(chungTuCuaNo({ id: "p1", invoice_number: "0001234" }, nhap, tra)).toEqual({
-      loai: "phieu-nhap", ma: "PN-0012", href: "/purchasing/receipts/pi1", soHdNcc: "0001234",
+      loai: "phieu-nhap", ma: "PN-0012", href: "/purchasing/receipts/pi1", soHdNcc: "0001234", ngay: null,
     })
     expect(chungTuCuaNo({ id: "p5", invoice_number: null }, nhap, tra)).toMatchObject({ ma: "PN-0013", soHdNcc: null })
     expect(chungTuCuaNo({ id: "p5", invoice_number: "  " }, nhap, tra)).toMatchObject({ ma: "PN-0013", soHdNcc: null })
@@ -85,7 +85,7 @@ describe("màn Công nợ NCC: cột chứng từ hiện mã phiếu nhập", ()
 
   it("phiếu trả NCC → PTNCC-; nợ đầu kỳ / lập tay không có phiếu thì như cũ", () => {
     expect(chungTuCuaNo({ id: "p2", invoice_number: "PTNCC-0008" }, nhap, tra)).toEqual({
-      loai: "tra-ncc", ma: "PTNCC-0008", href: "/purchase-returns/sr1", soHdNcc: null,
+      loai: "tra-ncc", ma: "PTNCC-0008", href: "/purchase-returns/sr1", soHdNcc: null, ngay: null,
     })
     expect(chungTuCuaNo({ id: "p3", invoice_number: null, opening_balance: true }, nhap, tra)).toMatchObject({ loai: "dau-ky", ma: "Nợ đầu kỳ" })
     expect(chungTuCuaNo({ id: "p4", invoice_number: "TAY-1" }, nhap, tra)).toMatchObject({ loai: "lap-tay", ma: "TAY-1" })

@@ -164,29 +164,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       markResolved(event)
     })
 
-    // Refresh session khi tab quay lại visible (mobile user mở app sau
-    // khi bị suspend, hoặc desktop user quay lại sau vài giờ).
-    // Supabase auto-refresh thường chỉ chạy khi tab active; cần kick
-    // thủ công để token mới được set trước khi user thao tác.
-    // Throttle 5 phút: chuyển tab qua lại liên tục không dội request
-    // refresh lên auth endpoint (token sống 1h, refresh sớm là thừa).
-    let lastRefreshAt = 0
-    const handleVisibility = () => {
-      if (document.visibilityState !== "visible") return
-      const now = Date.now()
-      if (now - lastRefreshAt < 5 * 60_000) return
-      lastRefreshAt = now
-      supabase.auth.refreshSession().catch((err) => {
-        console.warn("[AuthProvider] refresh on visibility failed:", err)
-      })
-    }
-    document.addEventListener("visibilitychange", handleVisibility)
+    /* ⚠ KHÔNG TỰ ÉP LÀM MỚI PHIÊN KHI QUAY LẠI TAB (chủ nhà 28/11/2026 — "Lock broken by another request with the 'steal'
+       option"). Bản cũ gọi `refreshSession()` mỗi lần tab hiện lại (cách nhau ≥ 5 phút) — kể cả khi phiên còn hạn gần một giờ:
+       mỗi lần là một lượt giữ KHOÁ PHIÊN (chung mọi tab) + gọi máy chủ Auth, đúng lúc màn tải lại danh sách
+       (`useRefreshOnFocus`) và lúc máy chủ đang chậm. auth-js đã tự làm việc ấy: tab hiện lại → `_recoverAndRefresh` (làm mới
+       khi phiên còn < 90 giây), bộ đếm 30 giây chạy lại; mỗi câu hỏi gặp phiên hết hạn cũng tự làm mới trước khi gửi. Ép thêm
+       chỉ là làm mới hai lần (e2e/khoa-phien-bi-giat.spec.ts). */
 
     return () => {
       mounted = false
       clearTimeout(hardTimeoutId)
       subscription.unsubscribe()
-      document.removeEventListener("visibilitychange", handleVisibility)
     }
   }, [])
 

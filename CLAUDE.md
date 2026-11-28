@@ -540,6 +540,28 @@ không ai huỷ, chính bộ hẹn giờ 10 giây của app cắt câu.
   người kia đã nhả khoá. Sửa thì đổi sang hỏi lại (quay lại tab / định
   kỳ khi tab đang mở) — đừng "bật Realtime cho bảng" (mỗi lần ghi bảng là máy sổ giải nhật ký cho Realtime).
 
+### Khoá phiên đăng nhập bị giật ("Lock broken by another request with the 'steal' option")
+Chủ nhà 28/11/2026 (ảnh màn Đơn hàng 18:24): *"Sao hay bị lỗi này"* — "Không tải được danh sách đơn hàng — AbortError: Lock
+broken by another request with the 'steal' option."
+- Mọi câu hỏi Supabase lấy phiên qua `auth.getSession()` trong KHOÁ PHIÊN của auth-js (Web Locks `lock:sb-<ref>-auth-token`,
+  chung MỌI tab). auth-js 2.10x chờ khoá quá `lockAcquireTimeout` (5 giây) thì GIẬT (`steal: true`); bên bị giật VẪN chạy
+  tiếp việc của nó nhưng thư viện ném lỗi cho người gọi. Cả chùm câu của một màn chờ cùng lúc thì hết giờ cùng lúc, giật của
+  NHAU — câu giật được rồi bị câu sau giật đúng lúc đang làm mới phiên → lỗi trên. Khoá bị giữ lâu khi một tab đang làm mới
+  phiên (gọi máy chủ Auth) lúc máy chủ chậm — giờ cao điểm, nhiều tab / cửa sổ.
+- Client trình duyệt dùng `auth.lock: khoaPhien` (`src/lib/supabase/khoa-phien.ts`): việc ĐÃ CHẠY mà bị giật → chờ chính việc
+  ấy xong, trả kết quả của nó (không chạy lại — hai lượt làm mới phiên); việc chưa chạy (bộ tự làm mới 30 giây hỏi với
+  `acquireTimeout` 0) → lỗi như cũ; lỗi của chính việc ném nguyên văn; không có Web Locks → chạy thẳng. Đừng đổi sang
+  `lockAcquireTimeout: -1` (khoá mồ côi = cả app đứng im); lỗi khoá ném ra TRƯỚC khi gửi câu nên `fetchCoHetGio` không bắt được.
+- **AuthProvider không tự ép làm mới phiên khi quay lại tab** (bản 06/06/2026 gọi `refreshSession()` mỗi lần tab hiện lại, cách
+  nhau ≥ 5 phút, kể cả khi phiên còn gần một giờ): auth-js đã tự làm — tab hiện lại → `_recoverAndRefresh` (làm mới khi còn
+  < 90 giây), bộ đếm 30 giây chạy lại, câu gặp phiên hết hạn tự làm mới trước khi gửi. Ép thêm = làm mới HAI lần + giữ khoá
+  thêm một lượt gọi máy chủ Auth, đúng lúc màn tải lại danh sách (`useRefreshOnFocus`).
+- Bộ thử: `tests/khoa-phien.test.ts` (bộ khoá giả đúng luật Web Locks: dùng thẳng `navigatorLock` ra lỗi trong ảnh, qua
+  `khoaPhien` cả chùm có kết quả, mỗi việc chạy một lần), `e2e/khoa-phien-bi-giat.spec.ts` (Chromium thật: phiên hết hạn +
+  làm mới chậm 4 giây + tab khác giữ khoá 7 giây; quay lại tab còn hạn không gọi làm mới; quay lại sau vài giờ làm mới đúng
+  một lần). Đẩy đồng hồ trang để phiên hết hạn thì lượt làm mới phải trả hạn theo giờ trang (`phienHetHan`) — sổ giả cấp hạn
+  theo giờ thật, không sửa là phiên mới cũng "đã hết hạn", thư viện làm mới mãi.
+
 ### Tải trang: hồ sơ gửi kèm, không hỏi nối đuôi
 Chủ nhà 23/10/2026: *"tốc độ load trang chậm lắm"* (đo bản build production, điện thoại 4G + CPU ×4).
 - **Hồ sơ người dùng do máy chủ đọc** khi dựng layout (dashboard, POS — `layHoSoMayChu`) và gửi kèm trang (`NapHoSo`);

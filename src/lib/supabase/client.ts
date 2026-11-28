@@ -1,5 +1,6 @@
 import { createBrowserClient } from "@supabase/ssr"
 import { fetchCoHetGio } from "@/lib/supabase/fetch-het-gio"
+import { khoaPhien } from "@/lib/supabase/khoa-phien"
 
 export function createClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
@@ -21,6 +22,9 @@ export function createClient() {
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+      // Khoá phiên bị giật (chờ quá 5 giây lúc máy chủ chậm) thì chờ việc đang chạy thay vì làm hỏng câu hỏi — chủ nhà
+      // 28/11/2026 "Lock broken by another request with the 'steal' option". Xem `khoa-phien.ts`.
+      lock: khoaPhien,
     },
   })
 }

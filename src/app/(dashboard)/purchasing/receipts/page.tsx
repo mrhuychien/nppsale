@@ -133,7 +133,11 @@ export default function PurchaseReceiptsPage() {
     setLoading(true)
     /* ⚠ ĐỌC ĐỦ, KHÔNG `.limit(500)`. Bản cũ cắt ngầm ở 500 phiếu: phiếu thứ
        501 không hiện, không tìm được, và số đếm trên các nhãn trạng thái
-       hụt theo — không có gì báo. */
+       hụt theo — không có gì báo.
+       ⚠ XẾP THEO NGÀY NHẬP (`invoice_date` — ô "Ngày nhập" của POS / màn lập phiếu, cũng là cột "Ngày" của bảng), chủ nhà
+       29/11/2026: "danh sách phiếu tao muốn sắp xếp theo thứ tự ngày nhập chứ ko phải ngày hoàn thành". Bản cũ xếp theo lúc
+       tạo phiếu: phiếu ghi lùi ngày / nháp để vài hôm mới hoàn thành nhảy lên đầu dù ngày nhập cũ. Cùng ngày nhập thì phiếu
+       tạo sau đứng trên; phiếu thiếu ngày nhập xuống cuối. Không xếp ở trình duyệt (chỉ khi bấm tiêu đề cột). */
     const res = await fetchAllForAggregate<Row>((from, to) =>
       // audit-ok: lỗi đi vào `res.error` ngay dưới.
       apLocSp(
@@ -143,6 +147,7 @@ export default function PurchaseReceiptsPage() {
           .eq("org_id", user.org_id),
         spLoc
       )
+        .order("invoice_date", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false })
         .order("id")
         .range(from, to)

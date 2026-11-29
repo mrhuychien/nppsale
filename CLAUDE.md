@@ -194,8 +194,10 @@ Chủ nhà 08/11/2026: *"Phần công nợ NCC : Công nợ chưa có cột dư 
   tao muốn sắp xếp theo thứ tự ngày nhập chứ ko phải ngày hoàn thành"*): cột "Ngày" vốn là `invoice_date` nhưng máy chủ xếp theo
   `created_at` — phiếu ghi lùi ngày / nháp để vài hôm mới hoàn thành nhảy lên đầu. Nay `invoice_date desc nullslast` → cùng ngày
   `created_at desc` (tạo sau đứng trên) → `id`; máy tính + điện thoại + Excel theo cùng thứ tự (`daXep`). Bộ thử:
-  `tests/ds-phieu-nhap-ngay-nhap.test.ts`, `e2e/ds-phieu-nhap-ngay-nhap.spec.ts` (soát cả câu gửi đi). Danh sách Trả NCC
-  (`/purchase-returns`) vẫn xếp theo `created_at` (cột Ngày là `return_date`) — chủ nhà chưa bảo đổi.
+  `tests/ds-phieu-nhap-ngay-nhap.test.ts`, `e2e/ds-phieu-nhap-ngay-nhap.spec.ts` (soát cả câu gửi đi). **Danh sách Trả NCC
+  (`/purchase-returns`) cùng luật theo ngày trả** (chủ nhà 29/11/2026: *"sửa luôn danh sách trả"*): `return_date desc nullslast`
+  → `created_at desc` → `id`. Trên điện thoại thẻ nhóm theo `return_date` (`groupDocsByDay` xếp nhóm theo LẦN GẶP ĐẦU) — xếp
+  theo lúc tạo là cả nhóm ngày cũ đứng trên ngày mới. Bộ thử: `tests/ds-tra-ncc-ngay-tra.test.ts`, `e2e/ds-tra-ncc-ngay-tra.spec.ts`.
 - Ba đường trả NCC đều trừ nợ: Phiếu chi loại "Trả NCC" + nút "Chi trả NCC" (`chi_tra_ncc`, mig 242), "Ghi trả" một khoản
   (`record_payable_payment`, mig 167). Phiếu chi loại **"Chi phí" KHÔNG trừ nợ NCC** — trả tiền hàng mà lập nhầm loại ấy thì nợ
   không giảm. Khám trên sổ thật (chỉ đọc, MỘT câu): `supabase/diagnostics/kham_tra_tien_ncc.sql` — dư nợ + tiền trả theo đường

@@ -127,7 +127,11 @@ export default function PurchaseReturnsPage() {
       if (!user?.org_id) return
       setLoading(true)
       /* ⚠ ĐỌC ĐỦ. Bản cũ một lệnh đọc không phân trang — PostgREST cắt ngầm
-         ở 1.000 dòng, phiếu thứ 1.001 không hiện và tổng hụt theo. */
+         ở 1.000 dòng, phiếu thứ 1.001 không hiện và tổng hụt theo.
+         ⚠ XẾP THEO NGÀY TRẢ (`return_date` — cũng là cột "Ngày" và đầu nhóm ngày của thẻ điện thoại), chủ nhà 29/11/2026: "sửa
+         luôn danh sách trả" (cùng luật danh sách Phiếu nhập: "sắp xếp theo thứ tự ngày nhập chứ ko phải ngày hoàn thành"). Bản cũ
+         xếp theo lúc tạo phiếu: phiếu ghi lùi ngày nhảy lên đầu, và trên điện thoại cả NHÓM ngày cũ đứng trên ngày mới
+         (`groupDocsByDay` xếp nhóm theo lần gặp đầu). Cùng ngày trả thì phiếu tạo sau đứng trên. */
       const res = await fetchAllForAggregate<Row>((from, to) => {
         // audit-ok: lỗi đi vào `res.error` ngay dưới.
         let q = supabase
@@ -135,6 +139,7 @@ export default function PurchaseReturnsPage() {
           /* subtotal · vat · discount · created_by: cho tệp Excel (chủ nhà 05/10/2026). */
           .select(kemLocSp("id, return_code, return_date, warehouse_zone, subtotal, vat, discount, total, status, reason, notes, created_by, supplier:suppliers(id, name, code)", "supplier_returns", productFilter), { count: "exact" })
           .eq("org_id", user.org_id)
+          .order("return_date", { ascending: false, nullsFirst: false })
           .order("created_at", { ascending: false })
           .order("id")
         for (const f of locNC.menhDe) q = q.or(f)

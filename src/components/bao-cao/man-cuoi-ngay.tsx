@@ -108,7 +108,7 @@ export function ManCuoiNgay() {
       { id: "rev", label: "Doanh thu", value: soGon(T.rev), info: GIAI_THICH.rev, delta: soSanh(T.rev, TP?.rev, true), onClick: docs("Hoá đơn", "inv") },
       { id: "ret", label: "Hàng trả", value: soGon(T.ret), info: GIAI_THICH.ret, delta: soSanh(T.ret, TP?.ret, false), onClick: docs("Phiếu trả", "ret") },
       { id: "net", label: "Doanh thu thuần", value: soGon(T.net), info: GIAI_THICH.net, delta: soSanh(T.net, TP?.net, true) },
-      ...(xemGiaVon ? [{ id: "gp", label: "Lãi gộp", value: soGon(T.gp), info: GIAI_THICH.gp, sub: `Biên ${phanTram(T.net ? T.gp / T.net : 0)}${nThieuGV ? ` · ${nThieuGV} mã chưa có giá vốn` : ""}`, tone: nThieuGV ? "warning" : undefined, delta: soSanh(T.gp, TP?.gp, true) } satisfies TheKpi] : []),
+      ...(xemGiaVon ? [{ id: "gp", label: "Lãi gộp", value: soGon(T.gp), info: GIAI_THICH.gp, sub: `Biên ${phanTram(T.net ? T.gp / T.net : 0)}${nThieuGV ? ` · ${nThieuGV} mã chưa có giá nhập` : ""}`, tone: nThieuGV ? "warning" : undefined, delta: soSanh(T.gp, TP?.gp, true) } satisfies TheKpi] : []),
     ]
     // Chi và tồn quỹ là số TOÀN NPP (không theo lọc) — đang lọc thì nói rõ, kẻo trông như số của người / khách đang lọc.
     const dangLoc = Object.values(loc).some((v) => v && v.length)

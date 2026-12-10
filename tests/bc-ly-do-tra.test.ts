@@ -16,7 +16,7 @@ describe("lý do trả hiện tiếng Việt", () => {
     const out = dungDongBan({
       hoaDon: [], dongHd: [], dongTra: [],
       tra: [{ id: "r1", status: "completed", customer_id: "k1", credit_note_amount: -100, created_at: "2026-09-26", sales_user_id: null, invoice_id: null, ma: "TH-1", lyDo: "near_expiry", tuSinh: true }],
-      giaVonCoSo: new Map(), giaVonTra: new Map(), nvTra: new Map(), dm: danhMucRong(),
+      nvTra: new Map(), dm: danhMucRong(),
     })
     expect(out.phieuTra[0].lyDo).toBe("Gần hết hạn")
   })

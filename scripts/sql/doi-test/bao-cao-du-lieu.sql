@@ -11,7 +11,12 @@
 --   SP:  P1 = SNP-001 (lon; Thung 24 hệ số 24) bảng giá chung: lon 10.000, Thung 24 228.000
 --        P3 = SNP-003 (chai; Thung 24)          bảng giá chung: chai 5.000, Thung 24 108.000
 --        P5 = SNP-005 (lon, không đơn vị phụ)   bảng giá chung: lon 14.000
---   Giá vốn (một lô / mặt hàng): P1 7.000/lon · P3 3.000/chai · P5 9.000/lon
+--   Lô hàng (một lô / mặt hàng, phiếu xuất kho lấy giá này): P1 7.000/lon · P3 3.000/chai · P5 9.000/lon
+--   GIÁ VỐN BÁO CÁO = GIÁ NHẬP (chủ nhà 10/12/2026, mig 266 `_gia_nhap_don_vi` / gia-von-nhap.ts) — đủ bốn bước tra giá:
+--     P1: bảng giá nhập Thung 24 = 160.000 (đúng đơn vị); lon = 160.000 × 1 / 24 = 6.667 (đơn vị khác quy đổi — bảng giá
+--         nhập đứng TRƯỚC ô "Giá vốn" 7.000 của sản phẩm)
+--     P3: bảng giá nhập chai 3.000 → Thung 24 = 3.000 × 24 = 72.000 (giá đơn vị cơ sở × hệ số)
+--     P5: chưa có giá nhập → ô "Giá vốn" của sản phẩm 9.000/lon
 --   NV A = user 4 (sales, sẵn có) · NV B = user 6 (sales, tạo thêm)
 --   KH1 kênh "Tạp hoá" · KH2 kênh "Siêu thị" · KH3 không kênh ("Khác")
 --
@@ -104,6 +109,12 @@ INSERT INTO batches (org_id, product_id, batch_code, expires_at, qty_initial, qt
  ('a0000000-0000-0000-0000-000000000001', pg_temp.c('P1'), 'BC-P1', pg_temp.hn() + 300, 5000, 5000, 7000, 'sale', now() - interval '90 days'),
  ('a0000000-0000-0000-0000-000000000001', pg_temp.c('P3'), 'BC-P3', pg_temp.hn() + 300, 2000, 2000, 3000, 'sale', now() - interval '90 days'),
  ('a0000000-0000-0000-0000-000000000001', pg_temp.c('P5'), 'BC-P5', pg_temp.hn() + 300, 1000, 1000, 9000, 'sale', now() - interval '90 days');
+-- Giá nhập (xem đầu tệp): ô "Giá vốn" của sản phẩm + bảng giá nhập qua đường sửa tay thật (luu_gia_nhap, chủ NPP).
+UPDATE products SET cost_price = 7000 WHERE id = pg_temp.c('P1');
+UPDATE products SET cost_price = 9000 WHERE id = pg_temp.c('P5');
+SELECT luu_gia_nhap(jsonb_build_array(
+  jsonb_build_object('product_id', pg_temp.c('P1'), 'unit_name', 'Thung 24', 'price', 160000),
+  jsonb_build_object('product_id', pg_temp.c('P3'), 'unit_name', 'chai', 'price', 3000)));
 
 DO $d$ DECLARE v uuid; BEGIN
   INSERT INTO customers (org_id, store_name, owner_name, phone, address, channel)

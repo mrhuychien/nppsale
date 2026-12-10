@@ -330,14 +330,16 @@ describe("màn báo cáo cộng đủ số dòng", () => {
 
   /**
    * ⚠ TRONG CHÍNH MỘT `Promise.all` CỦA `reports/employees` từng có ba
-   *   bảng dòng mà chỉ một bảng phân trang. Chốt này giữ cho ba bảng
-   *   ấy đi cùng một đường.
+   *   bảng dòng mà chỉ một bảng phân trang. Chốt này giữ cho các bảng
+   *   dòng ấy đi cùng một đường. Giá vốn = giá nhập (chủ nhà 10/12/2026):
+   *   dòng phiếu kho không còn đọc.
    */
-  it("ba bảng dòng của báo cáo nhân viên đi cùng một hàm", () => {
+  it("bảng dòng của báo cáo nhân viên đi cùng một hàm; không đọc dòng phiếu kho", () => {
     const s = code(read("src/app/(dashboard)/reports/employees/page.tsx"))
     // Dòng bán nay là dòng HÓA ĐƠN (doanh thu theo hóa đơn, 24/09/2026).
-    for (const ham of ["fetchInvoiceLines(", "fetchStockEntryLines(", "fetchReturnLines("]) {
+    for (const ham of ["fetchInvoiceLines(", "fetchReturnLines("]) {
       expect(s, `báo cáo nhân viên không dùng ${ham}`).toContain(ham)
     }
+    expect(s).not.toContain("fetchStockEntryLines(")
   })
 })

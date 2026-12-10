@@ -31,11 +31,11 @@ TRAILING_CHECK_LINES = 3
 #   ghiPhaiTrungDong (src/lib/db/must-write.ts)   — `if (error) throw error`, ghi không trúng dòng nào cũng ném.
 #   docDuHoacNem / docTheoLoId (src/lib/supabase/aggregate.ts) — `if (r.error) throw new Error(...)`.
 #   demHoacNem (analytics/_shared/doc-du.ts)      — `if (error) throw new Error(...)`.
-#   locDanhSachMa (lib/customers/loc-nhanh.ts), docTheoLoNho (lib/analytics/sales.ts) — chỉ gọi docTheoLoId, không bắt.
+#   locDanhSachMa (lib/customers/loc-nhanh.ts) — chỉ gọi docTheoLoId, không bắt.
 # ⚠ CHỈ thêm tên khi đã đọc thân hàm và thấy nó NÉM. Hàm bọc TRẢ lỗi trong kết quả (như fetchAllForAggregate,
 #   selectResilient) thì chỗ gọi vẫn phải kiểm — đã có luật riêng cho chúng. Thiếu luật này là 60+ báo nhầm (08/10/2026),
 #   cổng CI đỏ thường trực và không ai còn nhìn.
-THROWING_WRAPPERS = ("ghiPhaiTrungDong", "docDuHoacNem", "docTheoLoId", "demHoacNem", "locDanhSachMa", "docTheoLoNho")
+THROWING_WRAPPERS = ("ghiPhaiTrungDong", "docDuHoacNem", "docTheoLoId", "demHoacNem", "locDanhSachMa")
 # Hàm bọc NHẬN LỖI VÀ TRẢ `null` ("không biết"), kiểu trả về có `| null` nên nơi gọi buộc phải có đường lùi:
 #   docDemNhom (lib/list/dem-nhom.ts), docDemNcc (lib/products/mobile-list.ts) — null → nơi gọi đếm kiểu cũ (có kiểm lỗi).
 #   docThongKeNgay (lib/list/thong-ke-ngay.ts) — null → đầu nhóm ngày cộng các dòng đã tải.

@@ -238,9 +238,11 @@ SELECT 26, 'Mig 186 (công nợ âm khi hàng trả > hàng xuất)',
             AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_cong_no_am_trang_thai')
        THEN 'OK — đã vá' ELSE 'CHƯA — hóa đơn có hàng trả lớn hơn hàng xuất ghi công nợ 0, mất phần khách được trừ' END, ''
 UNION ALL
--- 27. Mig 187 — giá vốn ở báo cáo lãi/lỗ theo đơn vị cơ sở
+-- 27. Mig 187 — giá vốn ở báo cáo lãi/lỗ theo đơn vị cơ sở. Mig 266 thay hẳn cách tính (SL dòng HĐ × giá nhập của ĐÚNG đơn vị
+--     dòng — `_gia_nhap_don_vi`, không đọc phiếu xuất) → có một trong hai là đủ.
 SELECT 27, 'Mig 187 (giá vốn lãi/lỗ theo đơn vị cơ sở)',
   CASE WHEN position('qty_in_base_uom' IN pg_get_functiondef('public.finance_pnl(date, date)'::regprocedure)) > 0
+         OR position('_gia_nhap_don_vi' IN pg_get_functiondef('public.finance_pnl(date, date)'::regprocedure)) > 0
        THEN 'OK — đã vá' ELSE 'CHƯA — xuất theo thùng thì giá vốn lãi/lỗ chỉ còn 1/hệ số' END, ''
 UNION ALL
 -- 28. Mig 188 — ngày chứng từ phiếu trả hàng (POS chọn ngày)
@@ -612,7 +614,9 @@ SELECT 67, 'Mig 228 (Sửa lỗi kho & báo cáo)',
          OR to_regclass('public.idx_sales_orders_code') IS NULL
          OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sales_orders_order_code_key')
          OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'purchase_orders_po_code_key')
-         OR position('Asia/Ho_Chi_Minh' IN pg_get_functiondef('public.finance_pnl(date,date)'::regprocedure)) = 0
+         -- Mig 266: finance_pnl không đọc phiếu kho theo giờ ghi sổ nữa (giá vốn theo ngày HĐ × giá nhập) — hết mốc giờ VN.
+         OR (position('Asia/Ho_Chi_Minh' IN pg_get_functiondef('public.finance_pnl(date,date)'::regprocedure)) = 0
+             AND position('_gia_nhap_don_vi' IN pg_get_functiondef('public.finance_pnl(date,date)'::regprocedure)) = 0)
          OR position('Asia/Ho_Chi_Minh' IN pg_get_functiondef('public.finance_cash_flow(date,date)'::regprocedure)) = 0
          OR position('Đảo phiếu trả' IN pg_get_functiondef('public.bao_cao_so_ban(date,date)'::regprocedure)) = 0
          OR position(':dich' IN pg_get_viewdef('public.v_stock_movements'::regclass)) = 0
@@ -1121,15 +1125,42 @@ SELECT 103, 'Mig 264 (Điểm bán cần cập nhật: lọc + đếm theo nhân
                AND proname IN ('khach_thieu_anh', 'khach_cho_duyet_anh', 'khach_thieu_anh_theo_nv')), '')
 UNION ALL
 -- 104. Mig 265 — giá vốn bình quân trên phần CÓ giá (chủ nhà 10/12/2026: "Lợi nhuận, cảm giác tính sai bét, hôm lại rất nhiều,
---      hôm lỗ"): bao_cao_so_ban trả `sl_gia` — dòng bán vượt tồn chưa có giá (không lô, giá 0) không kéo giá vốn bình quân xuống.
---      Chưa có thì app lùi về Σ SL mọi dòng (lãi Báo cáo tổng hợp / Nhân viên / Bán hàng còn phồng). Phải còn SECURITY INVOKER.
-SELECT 104, 'Mig 265 (Giá vốn bình quân trên phần có giá — bỏ dòng bán vượt tồn chưa có giá)',
+--      hôm lỗ"): bao_cao_so_ban trả `sl_gia`. KHÔNG CÒN CẦN từ mig 266 (chủ nhà cùng ngày: "Lợi nhuận ko cần phức tạp vậy, lấy
+--      luôn giá bán - giá nhập") — app không đọc giá vốn phiếu xuất nữa; đã chạy cũng không sao. Chỉ soát bao_cao_so_ban còn
+--      SECURITY INVOKER.
+SELECT 104, 'Mig 265 (Giá vốn bình quân trên phần có giá — không còn cần từ mig 266)',
   CASE WHEN to_regprocedure('public.bao_cao_so_ban(date, date)') IS NULL
-       THEN 'CHƯA — sổ chưa có bao_cao_so_ban (chạy migration 204 → 265)'
-       WHEN position('''sl_gia''' IN pg_get_functiondef('public.bao_cao_so_ban(date, date)'::regprocedure)) = 0
-       THEN 'CHƯA — chạy migration 265 (giá vốn bình quân còn tính cả dòng bán vượt tồn giá 0 — lãi phồng)'
+       THEN 'CHƯA — sổ chưa có bao_cao_so_ban (chạy migration 204 → 256)'
        WHEN (SELECT prosecdef FROM pg_proc WHERE oid = 'public.bao_cao_so_ban(date, date)'::regprocedure)
        THEN 'LỆCH — bao_cao_so_ban thành SECURITY DEFINER (bỏ qua RLS — NVBH đọc được số cả NPP) — báo lại ngay'
+       ELSE 'OK — không cần chạy' END,
+  CASE WHEN to_regprocedure('public.bao_cao_so_ban(date, date)') IS NOT NULL
+        AND position('''sl_gia''' IN pg_get_functiondef('public.bao_cao_so_ban(date, date)'::regprocedure)) > 0
+       THEN 'đã chạy 265' ELSE 'chưa chạy 265 (không cần nữa)' END
+UNION ALL
+-- 105. Mig 266 — giá vốn = GIÁ NHẬP (chủ nhà 10/12/2026: "Lợi nhuận ko cần phức tạp vậy, lấy luôn giá bán - giá nhập (trường giá
+--      nhập trong sản phẩm hoặc giá trong phiếu nhập gần nhất (nếu có))"): `_gia_nhap_don_vi` + finance_pnl tính giá vốn = SL dòng
+--      HĐ × giá nhập của đúng đơn vị dòng (bảng giá nhập → "Giá vốn" sản phẩm) − hàng trả cùng luật. Chưa chạy: Lãi lỗ
+--      (/reports/finance/pnl, Báo cáo tổng hợp › Tài chính) còn lấy giá vốn PHIẾU XUẤT KHO — lệch mọi màn lợi nhuận khác. Hai hàm
+--      phải SECURITY INVOKER (NVBH không đọc được bảng giá nhập — RLS mig 234) và finance_pnl tắt JIT (mig 256).
+--      ⚠ Đếm mã thiếu giá qua query_to_xml: sổ chưa chạy 266 thì nhắc thẳng tên hàm là cả tệp khám nổ ở bước phân tích.
+SELECT 105, 'Mig 266 (Giá vốn = giá nhập — Lãi lỗ cùng luật mọi màn lợi nhuận)',
+  CASE WHEN to_regprocedure('public._gia_nhap_don_vi(uuid, text, numeric)') IS NULL
+         OR position('_gia_nhap_don_vi' IN pg_get_functiondef('public.finance_pnl(date, date)'::regprocedure)) = 0
+       THEN 'CHƯA — chạy migration 266 (Lãi lỗ còn lấy giá vốn phiếu xuất kho, lệch các màn lợi nhuận khác)'
+       WHEN (SELECT bool_or(prosecdef) FROM pg_proc
+              WHERE oid IN (to_regprocedure('public._gia_nhap_don_vi(uuid, text, numeric)'), to_regprocedure('public.finance_pnl(date, date)')))
+       THEN 'LỆCH — hàm giá vốn thành SECURITY DEFINER (bỏ qua RLS — NVBH thấy giá nhập) — báo lại ngay'
+       WHEN NOT ('jit=off' = ANY (coalesce((SELECT proconfig FROM pg_proc WHERE oid = to_regprocedure('public.finance_pnl(date, date)')), '{}')))
+       THEN 'LỆCH — finance_pnl chưa tắt JIT, chạy lại migration 266'
        ELSE 'OK — đã vá' END,
-  ''
+  CASE WHEN to_regprocedure('public._gia_nhap_don_vi(uuid, text, numeric)') IS NULL THEN ''
+       ELSE 'Mã bán 30 ngày gần nhất CHƯA có giá nhập (lợi nhuận tính giá vốn 0): '
+         || (xpath('/row/n/text()', query_to_xml($q$SELECT count(DISTINCT b.product_id) AS n
+                FROM (SELECT DISTINCT l.product_id, l.unit_name, l.conversion_factor
+                        FROM public.sales_invoice_lines l JOIN public.sales_invoices i ON i.id = l.invoice_id
+                       WHERE i.status = 'posted' AND i.invoice_date >= current_date - 30
+                         AND NOT COALESCE(l.is_exchange, false)) b
+               WHERE public._gia_nhap_don_vi(b.product_id, b.unit_name, b.conversion_factor) = 0$q$, false, true, '')))[1]::text
+  END
 ) t ORDER BY stt;

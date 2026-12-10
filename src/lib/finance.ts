@@ -13,7 +13,7 @@ export interface PnlData {
   revenueGross: number
   /** Hàng trả trừ doanh số trong kỳ (theo `returns.revenue_date`). */
   returnsValue: number
-  /** Giá vốn THUẦN = giá vốn xuất − giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn THUẦN = giá vốn hàng bán − giá vốn hàng trả; mỗi dòng = SL × giá nhập đúng đơn vị (mig 266). */
   cogs: number
   returnsCogs: number
   grossProfit: number

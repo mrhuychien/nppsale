@@ -6,7 +6,7 @@ export interface ProfitByDayRow {
   label: string
   /** Doanh thu THUẦN = hóa đơn − hàng trả (chủ nhà 25/09/2026, mig 192). */
   revenue: number
-  /** Giá vốn THUẦN = giá vốn hàng bán (dòng HĐ theo ngày HĐ × bình quân kỳ) − giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn THUẦN = giá vốn hàng bán (dòng HĐ × giá nhập, theo ngày HĐ) − giá vốn hàng trả (dòng trả × giá nhập). */
   cogs: number
   profit: number
   margin: number
@@ -15,7 +15,7 @@ export interface ProfitByDayRow {
 /** Số mã hiện tên trong dải báo — còn lại gộp "… và N mã khác" (Xuất Excel / Báo cáo tổng hợp có đủ). */
 const SO_MA_HIEN = 5
 
-/** Dải báo mã hàng chưa có giá vốn của kỳ — lợi nhuận của chúng đang tính giá vốn 0 (như Báo cáo tổng hợp). */
+/** Dải báo mã hàng chưa có giá nhập (bảng giá nhập lẫn "Giá vốn" của sản phẩm) — lợi nhuận của chúng đang tính giá vốn 0. */
 export function ThieuGiaVonNotice({
   items,
 }: {
@@ -29,7 +29,7 @@ export function ThieuGiaVonNotice({
       className="mb-3 rounded-xl border border-warning/40 bg-warning-container px-4 py-3 text-sm text-on-warning-container"
     >
       <p className="font-semibold">
-        {items.length} mã hàng chưa có giá vốn trong kỳ — lợi nhuận đang tính giá vốn 0 (doanh thu {formatCurrency(tong)})
+        {items.length} mã hàng chưa có giá nhập — lợi nhuận đang tính giá vốn 0 (doanh thu {formatCurrency(tong)})
       </p>
       <ul className="mt-1 space-y-0.5">
         {items.slice(0, SO_MA_HIEN).map((x) => (
@@ -43,7 +43,8 @@ export function ThieuGiaVonNotice({
       </ul>
       {items.length > SO_MA_HIEN && <p className="mt-0.5 text-xs">… và {items.length - SO_MA_HIEN} mã khác</p>}
       <p className="mt-1 text-xs">
-        Thường do bán khi phiếu nhập chưa hoàn thành (kho chưa có hàng) hoặc lô nhập giá 0 — kiểm phiếu nhập của các mã này.
+        Chưa có giá nhập ở đơn vị đã bán và chưa có &quot;Giá vốn&quot; ở sản phẩm — nhập giá ở Bảng giá nhập (hoặc hoàn thành một phiếu
+        nhập của mã ấy), hoặc điền ô Giá vốn của sản phẩm.
       </p>
     </div>
   )

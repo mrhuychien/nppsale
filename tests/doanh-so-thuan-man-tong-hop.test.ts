@@ -100,9 +100,13 @@ describe("Cuối ngày (reports/end-of-day) — hàng trả qua CÙNG bộ lọc
     expect(S).toContain("returnRows.filter(passesFilters)")
     expect(S).toContain("const returnsValue = filteredReturns.reduce((s, r) => s + r.amount, 0)")
     expect(S).toContain("const netRevenue = revenue - returnsValue")
-    // Đang lọc: giá vốn của đúng các HĐ đã lọc (phiếu xuất của chính HĐ), giá vốn trả của phiếu đã lọc (rà 09/10/2026).
+    // Giá vốn của đúng các HĐ / phiếu trả đã lọc (rà 09/10/2026); mỗi dòng = SL × giá nhập (chủ nhà 10/12/2026). Không lọc thì
+    // "đã lọc" = cả ngày — một công thức cho cả hai.
     expect(S).toContain("const grossProfit = netRevenue - (giaVonBan - returnsCost)")
-    expect(S).toContain("const returnsCost = (dangLoc ? filteredReturns : returnRows).reduce((s, r) => s + r.cost, 0)")
+    expect(S).toContain("const giaVonBan = filteredDelivered.reduce((s, o) => s + (giaVonHd.get(o.id) || 0), 0)")
+    expect(S).toContain("const returnsCost = filteredReturns.reduce((s, r) => s + r.cost, 0)")
+    expect(S).toContain("dongTheoHd.forEach((ls, hd) => gvHd.set(hd, giaVonCacDong(ls, so)))")
+    expect(S).toContain("cost: giaVonTra.get(r.id)?.total ?? 0")
   })
 
   it("luật lọc chung loại phiếu trả của khách khác / NV khác", () => {

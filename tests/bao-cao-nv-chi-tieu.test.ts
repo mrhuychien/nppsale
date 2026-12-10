@@ -16,9 +16,13 @@ const dm = danhMucRong()
 dm.sp.set("sua", {
   ten: "Sữa", sku: "S01", thuongHieu: "", ncc: "", donViCoSo: "hộp",
   donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }],
-  giaBan: 10, bangGia: [{ ten: "thùng", gia: 200 }],
+  giaBan: 10, bangGia: [{ ten: "thùng", gia: 200 }], giaNhap: [{ unit_name: "hộp", price: 5 }],
 })
-dm.sp.set("mi", { ten: "Mì", sku: "M01", thuongHieu: "", ncc: "", donViCoSo: "gói", donViLon: null, donVi: [], giaBan: 5, bangGia: [] })
+// Giá vốn = giá nhập (chủ nhà 10/12/2026): Mì có giá nhập 0đ + "Giá vốn" 0 → chưa có; Kẹo không có gì → chưa có.
+dm.sp.set("mi", {
+  ten: "Mì", sku: "M01", thuongHieu: "", ncc: "", donViCoSo: "gói", donViLon: null, donVi: [], giaBan: 5, bangGia: [],
+  giaNhap: [{ unit_name: "gói", price: 0 }], giaVonMacDinh: 0,
+})
 dm.sp.set("keo", { ten: "Kẹo", sku: "K01", thuongHieu: "", ncc: "", donViCoSo: "gói", donViLon: null, donVi: [], giaBan: 3, bangGia: [] })
 
 const hd = (o: Record<string, unknown>) => ({ id: "h1", invoice_code: "HD1", invoice_date: "2026-09-10", order_id: "o1", status: "posted", total: 400, subtotal: 400, vat: 0, customer_id: "k1", sales_user_id: "n1", ...o })
@@ -32,9 +36,6 @@ const out = dungDongBan({
   ],
   tra: [{ id: "r1", status: "completed", customer_id: "k1", credit_note_amount: -20, created_at: "2026-09-12", sales_user_id: null, invoice_id: "h1", ma: "TH1", lyDo: "" }],
   dongTra: [{ return_id: "r1", product_id: "mi", unit_name: "gói", quantity: 4, line_total: 20 }],
-  // Kẹo không có phiếu xuất → chưa có giá vốn; Mì giá vốn 0 → cũng là chưa có.
-  giaVonCoSo: new Map([["sua", 5], ["mi", 0]]),
-  giaVonTra: new Map(),
   nvTra: new Map([["r1", "n1"]]),
   dm,
 })
@@ -65,8 +66,8 @@ describe("theo nhân viên: niêm yết theo đơn vị dòng, SL theo từng đ
   })
 })
 
-describe("mã hàng chưa có giá vốn (lãi gộp)", () => {
-  it("chỉ dòng bán, mã không có / bằng 0 giá vốn, xếp theo doanh thu", () => {
+describe("mã hàng chưa có giá nhập (lãi gộp)", () => {
+  it("chỉ dòng bán, mã không có / bằng 0 giá nhập (cả \"Giá vốn\" ở sản phẩm), xếp theo doanh thu", () => {
     const ds = maChuaCoGiaVon(out.dong, dm)
     expect(ds.map((x) => x.sku)).toEqual(["M01", "K01"])
     expect(ds[0]).toMatchObject({ ten: "Mì", sl: 10 })

@@ -6,7 +6,7 @@ export const GIAI_THICH = {
   net: "Doanh thu − Hàng trả. Là số chính của mọi màn, khớp với công nợ.",
   rev: "Tổng tiền các hoá đơn đã ghi sổ, theo ngày hoá đơn (giờ VN). Không tính đơn đặt chưa xuất hoá đơn.",
   ret: "Tiền hàng trả (ghi có cho khách), theo ngày trừ doanh số của phiếu trả. Hàng đổi không tính.",
-  gp: "Doanh thu thuần − Giá vốn (giá vốn hàng xuất − giá vốn hàng trả đã nhập lại kho). Biên lãi = Lãi gộp / Doanh thu thuần.",
+  gp: "Doanh thu thuần − Giá vốn. Giá vốn = số lượng × giá nhập (phiếu nhập gần nhất, chưa có thì ô Giá vốn của sản phẩm), hàng bán trừ hàng trả. Biên lãi = Lãi gộp / Doanh thu thuần.",
   nInv: "Số hoá đơn đã ghi sổ trong kỳ.",
   cust: "Số khách có ít nhất một hoá đơn trong kỳ.",
   avg: "Doanh thu thuần / Số hoá đơn.",

@@ -8,7 +8,7 @@ export interface EmployeeRow {
   orders: number
   /** Doanh thu THUẦN = hóa đơn − hàng trả (chủ nhà 25/09/2026, mig 192). */
   revenue: number
-  /** Giá vốn THUẦN = giá vốn xuất − giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn THUẦN = giá vốn hàng bán − giá vốn hàng trả; mỗi dòng = SL × giá nhập đúng đơn vị (chủ nhà 10/12/2026). */
   cogs: number
   profit: number
   aov: number

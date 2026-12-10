@@ -3,8 +3,6 @@ import {
   fetchAllForAggregate,
   docDuHoacNem,
   docTheoLoId,
-  LO_SONG_SONG,
-  truncationWarning,
 } from "@/lib/supabase/aggregate"
 import type { DateRange } from "./period"
 import { heSoQuyDoi, soLuongCoSo, type SanPhamQuyDoi } from "./units"
@@ -118,18 +116,6 @@ export interface ReturnRow {
   status: string
 }
 
-export interface StockExportLineRow {
-  entry_id: string
-  product_id: string
-  /** SL ĐƠN VỊ CƠ SỞ (dương) — đã quy đổi, nhân thẳng với `unit_cost`. */
-  quantity: number
-  /** Giá mỗi đơn vị cơ sở. */
-  unit_cost: number
-  /** Lô đã lấy (lô lấy nhiều nhất) — `null` + giá 0 = bán vượt tồn, chưa có giá vốn (`dongXuatChuaCoGia`). */
-  batch_id?: string | null
-  posted_at: string
-}
-
 /**
  * Kết quả một phép đọc ĐỦ: các dòng, kèm cờ chạm trần `AGGREGATE_ROW_CAP`.
  *
@@ -150,10 +136,6 @@ export interface DocDu<T> {
  */
 function nemNeuLoi(error: string | null, ten: string): void {
   if (error) throw new Error(`${ten}: ${error}`)
-}
-
-function canhBaoTran(truncated: boolean, ten: string): void {
-  if (truncated) console.warn(`[analytics/sales] ${ten}: ${truncationWarning()}`)
 }
 
 const COT_DON =
@@ -250,7 +232,7 @@ export async function fetchRevenueInvoicesDu(
  * `fetchOrderLines`.
  *
  * ⚠ BỎ DÒNG HÀNG ĐỔI (`is_exchange`, NOT NULL mig 035): hàng đổi không phải hàng bán (luật Báo cáo tổng hợp
- *   `dungDongBan`, phía trả `fetchReturnLines`). Để lọt là SL bán / số mặt hàng phồng, giá vốn dòng × bình quân
+ *   `dungDongBan`, phía trả `fetchReturnLines`). Để lọt là SL bán / số mặt hàng phồng, giá vốn (dòng × giá nhập)
  *   cao giả, và lọc NCC giữ nhầm hoá đơn chỉ có hàng đổi của NCC ấy (rà báo cáo 09/10/2026 — báo cáo Bán hàng,
  *   Khách hàng, Hàng hoá, Phân tích).
  */
@@ -348,56 +330,13 @@ export interface PostedStockEntryRow {
 }
 
 /**
- * Ghi chú phiếu XUẤT mà `cancel_return` sinh ra khi huỷ phiếu trả đã nhập kho ("Đảo phiếu trả <id>").
- * Đó là đảo phiếu NHẬP hàng trả, không phải hàng bán — và nó mang `unit_cost` 0.
- */
-export const GHI_CHU_PHIEU_DAO_TRA = "Đảo phiếu trả "
-
-/**
- * (mig 228) Chỉ giữ phiếu xuất của hàng THẬT SỰ BÁN — cùng luật `finance_pnl` / `bao_cao_so_ban`:
- *   - bỏ phiếu "Đảo phiếu trả …": giá 0 kéo giá vốn bình quân xuống → lãi gộp cao giả;
- *   - bỏ phiếu xuất của HĐ ĐÃ HUỶ (kể cả tờ cũ của HĐ đã sửa): HĐ huỷ không còn doanh thu, hàng đã hoàn
- *     kho thì cũng không còn giá vốn (CLAUDE.md "Lãi gộp = doanh thu thuần − (giá vốn − giá vốn hàng trả
- *     đã nhập kho)").
- */
-async function chiPhieuXuatBan(
-  supabase: SupabaseClient,
-  rows: PostedStockEntryRow[]
-): Promise<PostedStockEntryRow[]> {
-  const ban = rows.filter((e) => !(e.notes ?? "").startsWith(GHI_CHU_PHIEU_DAO_TRA))
-  if (ban.length === 0) return ban
-  const huy = await docTheoLoId<{ stock_entry_id: string | null; status: string }>(
-    ban.map((e) => e.id),
-    (lo, from, to) =>
-      supabase
-        .from("sales_invoices")
-        .select("id, stock_entry_id, status", { count: "exact" })
-        .eq("status", "cancelled")
-        .in("stock_entry_id", lo)
-        .order("id")
-        .range(from, to),
-    "đọc hóa đơn đã huỷ của phiếu xuất"
-  )
-  const boQua = new Set(huy.filter((h) => h.status === "cancelled" && h.stock_entry_id).map((h) => h.stock_entry_id as string))
-  return boQua.size === 0 ? ban : ban.filter((e) => !boQua.has(e.id))
-}
-
-/**
- * Lọc từ các phiếu kho bất kỳ ra phiếu XUẤT BÁN (để tính giá vốn) — cùng luật `chiPhieuXuatBan`. Cho màn đã đọc mọi
- * loại phiếu (`type = null`, cần cho Xuất – nhập – tồn) mà vẫn phải tính giá vốn đúng.
- */
-export async function locPhieuXuatBan(supabase: SupabaseClient, rows: PostedStockEntryRow[]): Promise<PostedStockEntryRow[]> {
-  return chiPhieuXuatBan(supabase, rows.filter((e) => e.type === "export"))
-}
-
-/**
  * Phiếu kho ĐÃ GHI SỔ trong kỳ (theo `posted_at`, mốc giờ Việt Nam).
  *
  * ⚠ MỘT HÀM CHO NĂM MÀN. Trước đây mỗi màn báo cáo tự viết câu này — có
  *   màn đọc trần (1.000 dòng), có màn mốc "Z" (lệch 7 tiếng), có màn chỉ
  *   `console.error` khi hỏng → giá vốn 0 → lãi 100%, hoa hồng phồng.
- * ⚠ `type = "export"` là để TÍNH GIÁ VỐN (giá vốn kỳ, giá vốn bình quân) — chỉ trả phiếu xuất BÁN
- *   (`chiPhieuXuatBan`, mig 228). Cần mọi chuyển động kho thì gọi `type = null`.
+ * ⚠ Không dùng để tính giá vốn nữa (chủ nhà 10/12/2026: "lấy luôn giá bán - giá nhập" — `gia-von-nhap.ts`): chỉ còn cho
+ *   Xuất – nhập – tồn (`type = null`) và phiếu nhập của báo cáo NCC (`"import"`).
  */
 export async function fetchPostedStockEntries(
   supabase: SupabaseClient,
@@ -406,7 +345,7 @@ export async function fetchPostedStockEntries(
   type: PostedStockEntryRow["type"] | null
 ): Promise<DocDu<PostedStockEntryRow>> {
   const { fromIso, toIso } = vnDayRange(range)
-  const res = await docDuHoacNem<PostedStockEntryRow>((from, to) => {
+  return docDuHoacNem<PostedStockEntryRow>((from, to) => {
     let q = supabase
       .from("stock_entries")
       .select("id, type, status, posted_at, entry_code, supplier_id, notes", { count: "exact" })
@@ -417,8 +356,6 @@ export async function fetchPostedStockEntries(
     if (type) q = q.eq("type", type)
     return q.order("id").range(from, to)
   }, "đọc phiếu kho đã ghi sổ")
-  if (type !== "export") return res
-  return { rows: await chiPhieuXuatBan(supabase, res.rows), truncated: res.truncated }
 }
 
 /**
@@ -465,8 +402,6 @@ export interface StockEntryLineRow {
   conversion_factor_snapshot?: number | null
   /** ⚠ `NOT NULL` dưới database — đo bằng `pg_attribute`, không đoán. Giá MỖI ĐƠN VỊ CƠ SỞ (mig 016). */
   unit_cost: number
-  /** Lô đã lấy (`post_stock_export` ghi lô lấy nhiều nhất); `null` = không lấy được lô nào. */
-  batch_id?: string | null
 }
 
 export interface ReturnLineRow {
@@ -480,8 +415,8 @@ export interface ReturnLineRow {
   unit_price?: number | null
 }
 
-/** Cột dòng phiếu kho đủ để quy về đơn vị cơ sở (+ `batch_id` cho `dongXuatChuaCoGia`). */
-const COT_DONG_KHO = "entry_id, product_id, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost, batch_id"
+/** Cột dòng phiếu kho đủ để quy về đơn vị cơ sở (Xuất – nhập – tồn). */
+const COT_DONG_KHO = "entry_id, product_id, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost"
 
 /**
  * Cột nhúng của `products` để quy đổi đơn vị + giá niêm yết theo đơn vị
@@ -505,48 +440,6 @@ export function soLuongCoSoDongKho(
   }
   const h = Number(l.conversion_factor_snapshot)
   return Math.abs(Number(l.quantity) || 0) * (Number.isFinite(h) && h > 0 ? h : 1)
-}
-
-/** Tiền giá vốn của một dòng phiếu kho = SL cơ sở × giá mỗi đơn vị cơ sở. */
-export function giaTriDongKho(
-  l: Pick<StockEntryLineRow, "quantity" | "qty_in_base_uom" | "conversion_factor_snapshot" | "unit_cost">
-): number {
-  return soLuongCoSoDongKho(l) * (Number(l.unit_cost) || 0)
-}
-
-/**
- * Dòng phiếu xuất CHƯA CÓ GIÁ VỐN: bán vượt tồn mà không lấy được lô nào — `post_stock_export` (mig 138) không gắn lô, giữ
- * `unit_cost` mặc định 0. Giá vốn của phần ấy CHƯA TỪNG ĐƯỢC GHI (hàng có thật, phiếu nhập hoàn thành sau), không phải "giá 0".
- * Cùng luật `sl_gia` của `bao_cao_so_ban` (mig 265): `batch_id IS NULL AND COALESCE(unit_cost, 0) = 0`. Lấy từ lô giá 0 (có
- * `batch_id`) vẫn là giá đã ghi.
- */
-export function dongXuatChuaCoGia(l: { batch_id?: string | null; unit_cost: number | null }): boolean {
-  return l.batch_id == null && !(Number(l.unit_cost) || 0)
-}
-
-/**
- * Giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ theo mặt hàng, từ các dòng phiếu xuất.
- *
- * ⚠ BÌNH QUÂN TRÊN PHẦN CÓ GIÁ (chủ nhà 10/12/2026 — lợi nhuận tháng 11 "hôm lại rất nhiều, hôm lỗ"): dòng bán vượt tồn chưa
- *   có giá (`dongXuatChuaCoGia`) không vào cả tử lẫn mẫu. Bản cũ cộng SL của chúng vào mẫu với giá 0 — phiếu nhập hoàn thành
- *   muộn mấy ngày là giá vốn bình quân của mặt hàng tụt theo đúng phần ấy, lãi phồng mà không mã nào bị báo "chưa có giá vốn".
- *   Mặt hàng chỉ có dòng chưa giá vẫn có mặt, giá 0 (như hàm máy chủ) — nơi gọi báo "chưa có giá vốn".
- */
-export function giaVonBinhQuanCoSo(
-  lines: ReadonlyArray<Pick<StockEntryLineRow, "product_id" | "quantity" | "qty_in_base_uom" | "conversion_factor_snapshot" | "unit_cost" | "batch_id">>
-): Map<string, number> {
-  const gom = new Map<string, { qty: number; value: number }>()
-  for (const l of lines) {
-    const e = gom.get(l.product_id) || { qty: 0, value: 0 }
-    if (!dongXuatChuaCoGia(l)) {
-      e.qty += soLuongCoSoDongKho(l)
-      e.value += giaTriDongKho(l)
-    }
-    gom.set(l.product_id, e)
-  }
-  const m = new Map<string, number>()
-  for (const [pid, v] of Array.from(gom.entries())) m.set(pid, v.qty > 0 ? v.value / v.qty : 0)
-  return m
 }
 
 /** SL đơn vị cơ sở của một dòng hóa đơn — ưu tiên hệ số chụp trên dòng. */
@@ -574,8 +467,7 @@ export function soLuongCoSoDongTra(
  *   200 kèm đúng 1.000 dòng, KHÔNG lỗi — xem `@/lib/supabase/aggregate`.
  *   Một tháng của một NPP thật vượt 1.000 dòng phiếu kho rất dễ.
  *
- * ⚠ VÀ ĐÂY LÀ GIÁ VỐN. Thiếu dòng thì giá vốn thiếu → lợi nhuận cao giả
- *   → hoa hồng tính trên một con số không có thật. Không có gì đỏ lên.
+ * ⚠ Thiếu dòng thì Xuất – nhập – tồn thiếu mà trông vẫn bình thường. Không có gì đỏ lên.
  *
  * ⚠ TRONG CHÍNH MỘT `Promise.all` CỦA `reports/employees`, dòng đơn đi
  *   qua `fetchOrderLines` (có phân trang) còn dòng kho và dòng trả nằm
@@ -622,106 +514,6 @@ export async function fetchReturnLines(
 }
 
 /**
- * Số câu ghi chú tối đa trong MỘT `.in("notes", …)` — xem `fetchReturnCosts`.
- * 50 câu ≈ 5 KB trên URL, ngang một lô 150 uuid (`ID_MOI_LO`).
- */
-export const GHI_CHU_MOI_LO = 50
-
-/**
- * Như `docTheoLoId` nhưng lô cỡ `coLo` (nhỏ hơn `ID_MOI_LO`): chia trước thành
- * các lô `coLo` phần tử, mỗi lô một lượt `docTheoLoId` (nên vẫn phân trang đủ,
- * hỏng / vượt trần thì NÉM). Chạy tối đa `LO_SONG_SONG` lô cùng lúc, giữ thứ tự.
- */
-export async function docTheoLoNho<T>(
-  ids: readonly string[],
-  coLo: number,
-  dung: Parameters<typeof docTheoLoId>[1],
-  ten: string
-): Promise<T[]> {
-  const duy = Array.from(new Set(ids))
-  const cacLo: string[][] = []
-  for (let i = 0; i < duy.length; i += coLo) cacLo.push(duy.slice(i, i + coLo))
-  const kq: T[][] = new Array(cacLo.length)
-  let tiep = 0
-  const chay = async () => {
-    while (tiep < cacLo.length) {
-      const i = tiep++
-      kq[i] = await docTheoLoId<T>(cacLo[i], dung, ten)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(LO_SONG_SONG, cacLo.length) }, chay))
-  return ([] as T[]).concat(...kq)
-}
-
-/**
- * Giá vốn hàng khách trả ĐÃ NHẬP LẠI KHO, theo phiếu trả (và theo mặt hàng).
- *
- * ⚠ Doanh số trừ hàng trả thì giá vốn cũng phải trừ giá vốn của chính số hàng ấy,
- *   không thì lãi gộp bị hạ oan. Đọc phiếu nhập `complete_return` ghi ("Nhập lại
- *   từ phiếu trả <id>"); phiếu đã đảo mang đuôi "(đã đảo)" nên không khớp. Phiếu tự
- *   sinh còn Chờ xử lý chưa có phiếu nhập — hàng chưa về kho thì chưa có giá vốn trả.
- *   Cùng luật với `finance_pnl` (mig 192).
- */
-export async function fetchReturnCosts(
-  supabase: SupabaseClient,
-  returnIds: string[]
-): Promise<Map<string, { total: number; byProduct: Map<string, number> }>> {
-  const out = new Map<string, { total: number; byProduct: Map<string, number> }>()
-  if (returnIds.length === 0) return out
-  const noteOf = new Map(returnIds.map((id) => [`Nhập lại từ phiếu trả ${id}`, id]))
-  /* ⚠ LÔ NHỎ (`GHI_CHU_MOI_LO`), KHÔNG PHẢI 150. Mỗi phần tử ở đây là CẢ CÂU ghi chú
-     chứ không phải một uuid: chữ có dấu mã hoá ra 6–9 ký tự, một câu ≈ 100 ký tự trên
-     URL — lô 150 câu là ~15 KB, vượt trần URL của cổng API. `stock_entries` không có
-     cột trỏ về phiếu trả (chỉ `notes` do `complete_return` ghi), nên khớp theo ghi chú. */
-  const entries = await docTheoLoNho<{ id: string; notes: string | null }>(
-    Array.from(noteOf.keys()),
-    GHI_CHU_MOI_LO,
-    (lo, from, to) =>
-      supabase
-        .from("stock_entries")
-        .select("id, notes", { count: "exact" })
-        .eq("type", "import")
-        .eq("status", "posted")
-        .in("notes", lo)
-        .order("id")
-        .range(from, to),
-    "đọc phiếu nhập hàng trả"
-  )
-  const retOfEntry = new Map<string, string>()
-  for (const e of entries) {
-    const rid = e.notes ? noteOf.get(e.notes) : undefined
-    if (rid) retOfEntry.set(e.id, rid)
-  }
-  if (retOfEntry.size === 0) return out
-  const lines = await docTheoLoId<{
-    entry_id: string; product_id: string; quantity: number | null
-    qty_in_base_uom: number | null; conversion_factor_snapshot: number | null; unit_cost: number | null
-  }>(
-    Array.from(retOfEntry.keys()),
-    (lo, from, to) =>
-      supabase
-        .from("stock_entry_lines")
-        .select("entry_id, product_id, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost", { count: "exact" })
-        .in("entry_id", lo)
-        .order("id")
-        .range(from, to),
-    "đọc dòng phiếu nhập hàng trả"
-  )
-  for (const l of lines) {
-    const rid = retOfEntry.get(l.entry_id)
-    if (!rid) continue
-    // ⚠ `unit_cost` là giá mỗi ĐƠN VỊ CƠ SỞ (luật báo cáo 24/09/2026).
-    const base = Math.abs(Number(l.qty_in_base_uom ?? Number(l.quantity || 0) * Number(l.conversion_factor_snapshot || 1)))
-    const cost = base * Number(l.unit_cost || 0)
-    const o = out.get(rid) ?? { total: 0, byProduct: new Map<string, number>() }
-    o.total += cost
-    o.byProduct.set(l.product_id, (o.byProduct.get(l.product_id) ?? 0) + cost)
-    out.set(rid, o)
-  }
-  return out
-}
-
-/**
  * Tổng giá trị trả (đã duyệt/hoàn tất) trong kỳ, kèm cờ chạm trần.
  *
  * ⚠ `.order("id")`: không có thứ tự thì các trang song song của
@@ -765,8 +557,8 @@ export async function fetchReturnsValueDu(
     total += Math.abs(Number(r.credit_note_amount || 0))
     ids.push(r.id)
   }
-  /* `ids` để nơi gọi tra giá vốn hàng trả đã nhập kho (`fetchReturnCosts`) — trừ doanh thu hàng trả mà
-     không trừ giá vốn của chính hàng ấy là lãi gộp thấp oan. */
+  /* `ids` để nơi gọi đọc dòng hàng trả (`fetchReturnLines`) — giá vốn hàng trả = dòng trả × giá nhập (`gia-von-nhap.ts`);
+     trừ doanh thu hàng trả mà không trừ giá vốn của chính hàng ấy là lãi gộp thấp oan. */
   return { total, truncated: dataRes.truncated, ids }
 }
 
@@ -845,63 +637,6 @@ export async function fetchReturnsRowsDu(
     invoice_id: r.invoice_id ?? null,
   }))
   return { rows, truncated: dataRes.truncated }
-}
-
-/**
- * Giá vốn từ các phiếu XUẤT đã ghi sổ trong kỳ.
- *
- * ⚠ `truncated` LÀ TRƯỜNG MỚI, THÊM VÀO CHỨ KHÔNG ĐỔI KIỂU CŨ — nơi gọi cũ
- *   đọc `cogs`/`lines` vẫn chạy. Phiếu chạm trần thì giá vốn THIẾU, lãi
- *   cao giả; màn nào có chỗ nói thì phải nói.
- * ⚠ Đọc phiếu hỏng thì NÉM — trước đây nó thành "không có phiếu nào",
- *   tức giá vốn 0, lãi gộp 100%.
- */
-export async function fetchCogsForRange(
-  supabase: SupabaseClient,
-  orgId: string,
-  range: DateRange
-): Promise<{ cogs: number; lines: StockExportLineRow[]; truncated: boolean }> {
-  const entriesRes = await fetchPostedStockEntries(supabase, orgId, range, "export")
-  canhBaoTran(entriesRes.truncated, "phiếu xuất tính giá vốn")
-  const entries = entriesRes.rows
-  const ids = entries.map((e) => e.id)
-  if (ids.length === 0) return { cogs: 0, lines: [], truncated: entriesRes.truncated }
-
-  const postedAtMap = new Map<string, string>()
-  for (const e of entries) {
-    postedAtMap.set(e.id, e.posted_at || "")
-  }
-
-  /* ⚠ CHIA LÔ. `ids` đi ra từ một phép đọc đã phân trang nên nó có thể
-     tới 20.000 uuid — nhét cả vào một `.in(...)` là URL vài trăm KB. */
-  const lines = await docTheoLoId<StockEntryLineRow>(
-    ids,
-    (lo, from, to) =>
-      supabase
-        .from("stock_entry_lines")
-        .select(COT_DONG_KHO, { count: "exact" })
-        .in("entry_id", lo)
-        .order("id")
-        .range(from, to),
-    "đọc dòng phiếu xuất để tính giá vốn"
-  )
-  let cogs = 0
-  const enriched: StockExportLineRow[] = []
-  for (const l of lines) {
-    // ⚠ SL CƠ SỞ: `unit_cost` là giá mỗi đơn vị cơ sở. `quantity` trả ra cũng là SL cơ sở.
-    const q = soLuongCoSoDongKho(l)
-    const c = Number(l.unit_cost || 0)
-    cogs += q * c
-    enriched.push({
-      entry_id: l.entry_id,
-      product_id: l.product_id,
-      quantity: q,
-      unit_cost: c,
-      batch_id: l.batch_id ?? null,
-      posted_at: postedAtMap.get(l.entry_id) || "",
-    })
-  }
-  return { cogs, lines: enriched, truncated: entriesRes.truncated }
 }
 
 export function summariseSales(

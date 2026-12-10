@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Page } from "@playwright/test"
 import { dangNhap, FAKE, nhatKy } from "./helpers"
 
 /**
@@ -10,6 +10,7 @@ const ORG = "00000000-0000-4000-8000-0000000000a1"
 const OWNER = "00000000-0000-4000-8000-0000000000b1"
 const KHACH = "00000000-0000-4000-8000-0000000000c1"
 const KHACH_NHOM = "00000000-0000-4000-8000-0000000000c2"
+const SUA = "00000000-0000-4000-8000-0000000000d1"
 const KY = "ky=custom&ca=2026-09-01&cb=2026-09-30"
 const api = (path: string, method: string, body?: unknown) =>
   fetch(`${FAKE}/rest/v1/${path}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })
@@ -57,6 +58,16 @@ test("Bán hàng: bấm để đào sâu Khách → Mặt hàng → Hoá đơn �
 })
 
 test("Bán hàng theo nhân viên: cột như báo cáo cũ + chỉ tiêu; không còn Thương hiệu / Nhóm khách / Tỉnh", async ({ page }) => {
+  // Giá vốn = giá nhập (chủ nhà 10/12/2026): Sữa hộp tạm KHÔNG có giá nhập (bảng giá nhập trống, ô Giá vốn 0) → lãi gộp chỉ ra mã.
+  await api(`products?id=eq.${SUA}`, "PATCH", { cost_price: 0 })
+  try {
+    await nhanVienCotVaThieuGia(page)
+  } finally {
+    await api(`products?id=eq.${SUA}`, "PATCH", { cost_price: 15000 })
+  }
+})
+
+async function nhanVienCotVaThieuGia(page: Page) {
   await dangNhap(page)
   await page.goto(`/bao-cao/ban-hang?${KY}&xem=staff`)
   const bang = page.getByTestId("bc-bang")
@@ -66,8 +77,8 @@ test("Bán hàng theo nhân viên: cột như báo cáo cũ + chỉ tiêu; khôn
   }
   // Chỉ tiêu tháng 9 = mức doanh số chung A (3.000.000).
   await expect(bang.getByRole("row", { name: /Chủ NPP/ })).toContainText("3.000.000")
-  // Dữ liệu mẫu không có phiếu xuất → mã bán ra chưa có giá vốn: lãi gộp chỉ ra từng mã.
-  await expect(page.getByTestId("bc-kpi-gp")).toContainText("chưa có giá vốn")
+  await expect(page.getByTestId("bc-kpi-gp")).toContainText("1 mã chưa có giá nhập")
+  await expect(page.getByTestId("bc-thieu-gia-von")).toContainText("1 mã hàng chưa có giá nhập — lãi gộp đang tính giá vốn 0")
   await page.getByTestId("bc-thieu-gia-von").getByRole("button").first().click()
   await expect(page.getByTestId("bc-thieu-gia-von")).toContainText("Sữa hộp")
   const xemTheo = page.getByTestId("bc-xem-theo")
@@ -78,6 +89,17 @@ test("Bán hàng theo nhân viên: cột như báo cáo cũ + chỉ tiêu; khôn
   const yBang = (await page.getByTestId("bc-bang").boundingBox())!.y
   const yKpi = (await page.getByTestId("bc-kpi-net").boundingBox())!.y
   expect(yBang).toBeLessThan(yKpi)
+}
+
+test("Bán hàng: đủ giá nhập (ô Giá vốn của mẫu) thì lãi gộp không báo thiếu; lãi = thuần − SL × giá nhập", async ({ page }) => {
+  await dangNhap(page)
+  await page.goto(`/bao-cao/ban-hang?${KY}&xem=cust`)
+  await expect(page.getByTestId("bc-kpi-net")).toContainText("1,2 tr")
+  // HD-E2E-1: 2 thùng Sữa (hệ số 24) × ô Giá vốn 15.000 / hộp = 720.000; dòng Mì hàng đổi không tính. 1.200.000 − 720.000.
+  await expect(page.getByTestId("bc-kpi-gp")).toContainText("480.000")
+  await expect(page.getByTestId("bc-kpi-gp")).toContainText("Biên 40%")
+  await expect(page.getByTestId("bc-kpi-gp")).not.toContainText("chưa có giá nhập")
+  await expect(page.getByTestId("bc-thieu-gia-von")).toHaveCount(0)
 })
 
 test("khung trước, số sau: chờ số vẫn thấy nhãn thẻ, nút Xem theo và tiêu đề bảng", async ({ page }) => {

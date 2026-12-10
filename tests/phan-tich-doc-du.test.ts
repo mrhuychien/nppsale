@@ -353,10 +353,11 @@ describe("quét: đọc hỏng không được nuốt thành số 0", () => {
  */
 // Doanh thu nay đọc hóa đơn (`fetchRevenueInvoicesDu` / `fetchInvoiceLines`) thay
 // cho `fetchDeliveredOrders` / `fetchOrderLines` — chủ nhà 24/09/2026. Chỉ còn bản
-// `…Du` (03/10/2026: bản cũ nuốt cờ chạm trần).
+// `…Du` (03/10/2026: bản cũ nuốt cờ chạm trần). `fetchCogsForRange` (giá vốn phiếu xuất) đã bỏ 10/12/2026 — giá vốn = giá nhập,
+// bảng giá nhập đọc qua `docGiaNhapBaoCao` (cũng ném).
 const HAM_NEM = [
   "fetchRevenueInvoicesDu", "fetchAllOrdersDu", "fetchReturnsValueDu", "fetchReturnsRowsDu",
-  "fetchCogsForRange", "fetchInvoiceLines", "fetchOrderLines", "docDuHoacNem", "docTheoLoId",
+  "docGiaNhapBaoCao", "fetchInvoiceLines", "fetchOrderLines", "docDuHoacNem", "docTheoLoId",
 ]
 
 function goiNgoaiTry(src: string): string[] {

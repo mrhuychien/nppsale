@@ -7,11 +7,11 @@ import {
   fetchAllOrdersDu,
   fetchReturnsValueDu,
   fetchReturnsRowsDu,
-  fetchCogsForRange,
   fetchOrgRows,
   fetchPostedStockEntries,
   vnDateOf,
 } from "../src/lib/analytics/sales"
+import { docGiaNhapBaoCao } from "../src/lib/analytics/gia-von-nhap"
 import { AGGREGATE_ROW_CAP } from "../src/lib/supabase/aggregate"
 
 /**
@@ -193,26 +193,35 @@ describe("lib/analytics/sales: đọc đủ, hỏng thì ném", () => {
     expect(rows).toHaveLength(1200)
   })
 
-  it("giá vốn: đọc phiếu xuất hỏng thì NÉM — không thành 'giá vốn 0, lãi 100%'", async () => {
-    const { client } = postgrestGia({ bang: {}, loi: { stock_entries: "RLS" } })
-    await expect(fetchCogsForRange(client, ORG, KY)).rejects.toThrow(/RLS/)
+  /* Giá vốn = giá nhập (chủ nhà 10/12/2026) — bảng giá nhập là nguồn giá vốn của mọi màn lợi nhuận. */
+  it("giá nhập: đọc bảng giá nhập hỏng thì NÉM — không thành 'giá vốn 0, lãi 100%'", async () => {
+    const { client } = postgrestGia({ bang: {}, loi: { purchase_price_lists: "57014 canceling statement due to statement timeout" } })
+    await expect(docGiaNhapBaoCao(client)).rejects.toThrow(/đọc bảng giá nhập: 57014/)
   })
 
-  it("giá vốn: 1.200 phiếu, chia lô ≤150 id, cộng đủ mọi dòng", async () => {
-    const phieu = Array.from({ length: 1200 }, (_, i) => ({
-      id: `e-${pad(i)}`, org_id: ORG, type: "export", status: "posted",
-      posted_at: "2026-09-05T02:00:00Z", entry_code: `PX${i}`, supplier_id: null,
-    }))
-    const dong = phieu.map((p, i) => ({
-      id: `l-${pad(i)}`, entry_id: p.id, product_id: "p", quantity: -2, unit_cost: 5,
-    }))
-    const { client, nhatKy } = postgrestGia({ bang: { stock_entries: phieu, stock_entry_lines: dong } })
-    const r = await fetchCogsForRange(client, ORG, KY)
-    expect(r.lines).toHaveLength(1200)
-    expect(r.cogs).toBe(1200 * 2 * 5)
+  it("giá nhập: sổ chưa có bảng (chưa chạy mig 234) thì bảng RỖNG, không ném", async () => {
+    const { client } = postgrestGia({ bang: {}, loi: { purchase_price_lists: "42P01 relation does not exist" } })
+    const r = await docGiaNhapBaoCao(client)
+    expect(r.bang.size).toBe(0)
     expect(r.truncated).toBe(false)
-    const lo = nhatKy.filter((k) => k.bang === "stock_entry_lines").flatMap((k) => k.inLen)
-    expect(Math.max(...lo)).toBeLessThanOrEqual(150)
+  })
+
+  it("giá nhập: 1.200 dòng vượt trần 1.000 vẫn đọc đủ, mốc cuối là `id`", async () => {
+    const gia = Array.from({ length: 1200 }, (_, i) => ({
+      id: `g-${pad(i)}`, org_id: ORG, product_id: `p-${pad(i % 600)}`, unit_name: i < 600 ? "hộp" : "thùng", price: i < 600 ? 10 : 240,
+    }))
+    const { client, nhatKy } = postgrestGia({ bang: { purchase_price_lists: gia } })
+    const r = await docGiaNhapBaoCao(client)
+    expect(r.truncated).toBe(false)
+    expect(r.bang.size).toBe(600)
+    expect(Array.from(r.bang.values()).reduce((s, ds) => s + ds.length, 0)).toBe(1200)
+    expect(r.bang.get(`p-${pad(1)}`)).toEqual([
+      { unit_name: "hộp", price: 10 },
+      { unit_name: "thùng", price: 240 },
+    ])
+    const thuTu = nhatKy.filter((k) => k.bang === "purchase_price_lists").map((k) => k.order)
+    expect(thuTu.length).toBeGreaterThanOrEqual(2)
+    for (const o of thuTu) expect(o).toEqual(["product_id", "unit_name", "id"])
   })
 
   it("phiếu kho: mốc kỳ theo giờ Việt Nam (+07), không phải UTC", async () => {

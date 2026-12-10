@@ -42,9 +42,8 @@ describe("docSoBanMotLuot — một lượt qua bao_cao_so_ban, đúng dạng d�
     expect(so!.tra[0]).toEqual({ id: "r1", status: "completed", customer_id: "k1", credit_note_amount: 216, created_at: "2026-09-21", sales_user_id: "nv1", invoice_id: "h1" })
     // Dòng trả giữ đơn giá TRƯỚC thuế (chênh trả không lấy line_total gồm VAT).
     expect(so!.dongTra[0]).toMatchObject({ unit_price: 100, line_total: 216 })
-    // Giá vốn bình quân mỗi đơn vị cơ sở = Σ tiền / Σ SL; giá vốn hàng trả theo phiếu.
-    expect(so!.giaVonCoSo.get("p1")).toBe(70)
-    expect(so!.giaVonTra.get("r1")).toEqual({ total: 140, byProduct: new Map([["p1", 140]]) })
+    // Giá vốn = giá nhập của dòng (chủ nhà 10/12/2026): `gv` / `gv_tra` của hàm (giá phiếu xuất / nhập lại kho) bị bỏ qua.
+    expect(Object.keys(so!).sort()).toEqual(["dongHd", "dongTra", "hd", "thieu", "tra", "traThem"])
     expect(so!.thieu).toBe(false)
   })
   it("sổ chưa có hàm (PGRST202) → null để nơi gọi đọc từng bảng; lỗi khác thì NÉM", async () => {
@@ -56,27 +55,29 @@ describe("docSoBanMotLuot — một lượt qua bao_cao_so_ban, đúng dạng d�
 describe("Báo cáo › Nhân viên (cả /bao-cao/nhan-vien) đọc một lượt", () => {
   it("hàm một lượt đi CÙNG ĐỢT với danh mục (nhân viên, khách, mặt hàng) — không chờ nhau", () => {
     const s = thanLoad()
-    const i = s.indexOf("const [mot, usersRes, customersRes, productsRes] = await Promise.all([")
+    const i = s.indexOf("const [mot, usersRes, customersRes, productsRes, giaNhap] = await Promise.all([")
     expect(i).toBeGreaterThan(-1)
-    const dot = s.slice(i, s.indexOf("])", i))
+    const dot = s.slice(i, i + s.slice(i).search(/\n\s*\]\)/))
     expect(dot).toContain("docSoBanMotLuot(supabase, range.from, range.to)")
     for (const b of ['"users"', '"customers"', '"products"']) expect(dot).toContain(b)
+    // Giá vốn = giá nhập (chủ nhà 10/12/2026): bảng giá nhập cùng đợt; màn riêng Hàng bán theo NV không có giá vốn → không đọc.
+    expect(dot).toContain("chiHangBan ? Promise.resolve(KHONG_GIA_NHAP) : docGiaNhapBaoCao(supabase)")
   })
-  it("có kết quả một lượt thì KHÔNG đọc bảng nào nữa (return trước đường đọc từng bảng); giá vốn lấy bản máy chủ đã gộp", () => {
+  it("có kết quả một lượt thì KHÔNG đọc bảng nào nữa (return trước đường đọc từng bảng); giá vốn = dòng × giá nhập", () => {
     const s = thanLoad()
     const nhanh = s.slice(s.indexOf("if (mot) {"), s.indexOf("return\n", s.indexOf("if (mot) {")))
     expect(nhanh).toContain("setInvoices(mot.hd)")
     expect(nhanh).toContain("setLines(mot.dongHd)")
     expect(nhanh).toContain("setReturns(mot.tra)")
     expect(nhanh).toContain("setReturnLines(mot.dongTra)")
-    expect(nhanh).toContain("setGiaVonMotLuot(mot.giaVonCoSo)")
-    expect(nhanh).toContain("setReturnCosts(mot.giaVonTra)")
     expect(nhanh).not.toMatch(/fetch\w+\(/)
     // Đường lùi (sổ chưa có hàm) ở SAU nhánh ấy, còn nguyên cách đọc từng bảng.
     const lui = s.slice(s.indexOf("return\n", s.indexOf("if (mot) {")))
-    for (const f of ["fetchRevenueInvoicesDu(", "fetchReturnsRowsDu(", "fetchInvoiceLines(", "fetchStockEntryLines(", "fetchReturnLines(", "fetchReturnCosts("]) expect(lui, f).toContain(f)
-    expect(lui).toContain("setGiaVonMotLuot(null)")
-    expect(NV).toContain("const avgCostMap = useMemo(() => giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines), [giaVonMotLuot, stockLines])")
+    for (const f of ["fetchRevenueInvoicesDu(", "fetchReturnsRowsDu(", "fetchInvoiceLines(", "fetchReturnLines("]) expect(lui, f).toContain(f)
+    // Không còn đọc giá vốn phiếu xuất / phiếu nhập lại kho ở đâu cả (chủ nhà 10/12/2026: "lấy luôn giá bán - giá nhập").
+    expect(NV).not.toMatch(/fetchStockEntryLines\(|fetchPostedStockEntries\(|fetchReturnCosts\(|giaVonBinhQuanCoSo|giaVonMotLuot/)
+    expect(NV).toContain("const soGv = useMemo(() => soGiaVon(productMap, bangGiaNhap), [productMap, bangGiaNhap])")
+    expect(NV).toContain("const giaVonTra = useMemo(() => giaVonTraTheoPhieu(returnLines, soGv), [returnLines, soGv])")
   })
   it("dòng hàng đổi hàm trả về vẫn bị bỏ (như cách cũ lọc ở câu hỏi)", () => {
     const i = NV.indexOf("const linesByInvoice = useMemo(")

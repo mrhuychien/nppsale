@@ -19,20 +19,17 @@ import {
   fetchInvoiceLines,
   giamGiaHoaDon,
   fetchReturnsRowsDu,
-  fetchPostedStockEntries,
   fetchOrgRows,
   type InvoiceLineRow,
   type RevenueInvoiceRow,
   type ReturnSummaryRow,
-  fetchStockEntryLines,
   fetchReturnLines,
-  fetchReturnCosts,
-  giaVonBinhQuanCoSo,
   soLuongCoSoDongHd,
   COT_SP_QUY_DOI,
   type ReturnLineRow,
-  type StockEntryLineRow,
 } from "@/lib/analytics/sales"
+import { docGiaNhapBaoCao, giaVonCacDong, giaVonTraTheoPhieu, soGiaVon } from "@/lib/analytics/gia-von-nhap"
+import type { GiaNhap } from "@/lib/purchasing/bang-gia-nhap"
 import {
   congHangBanNhanVien, chotTienChungTu,
   congLoiNhuanNhanVien,
@@ -69,8 +66,8 @@ const VARIANTS = [
 ] as const
 /** Màn riêng Báo cáo tổng hợp › Nhân viên — chỉ "Hàng bán theo nhân viên" (chủ nhà 03/11/2026). */
 const VARIANTS_HANG_BAN = VARIANTS.filter((v) => v.key === "summary")
-/** Phiếu kho rỗng — màn "Hàng bán theo nhân viên" không có cột giá vốn nên không đọc. */
-const KHONG_PHIEU_KHO: Awaited<ReturnType<typeof fetchPostedStockEntries>> = { rows: [], truncated: false }
+/** Bảng giá nhập rỗng — màn "Hàng bán theo nhân viên" không có cột giá vốn nên không đọc. */
+const KHONG_GIA_NHAP: Awaited<ReturnType<typeof docGiaNhapBaoCao>> = { bang: new Map(), truncated: false }
 
 interface UserRow {
   id: string
@@ -84,13 +81,10 @@ interface CustomerRow {
   group_id?: string | null
   channel?: string | null
 }
-/** Mặt hàng kèm đơn vị quy đổi + bảng giá (`COT_SP_QUY_DOI`) + NCC chính (bộ lọc NCC). */
+/** Mặt hàng kèm đơn vị quy đổi + bảng giá (`COT_SP_QUY_DOI`) + NCC chính (bộ lọc NCC) + "Giá vốn" mặc định (tab Lợi nhuận). */
 interface ProductRow extends SanPhamHangBan {
   primary_supplier_id?: string | null
-}
-interface StockEntry {
-  id: string
-  type: string
+  cost_price?: number | string | null
 }
 
 /** Số chênh có dấu: + xanh (bán trên giá), − đỏ (bán dưới giá). */
@@ -142,13 +136,9 @@ export default function EmployeesReportPage() {
   const [users, setUsers] = useState<UserRow[]>([])
   const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [products, setProducts] = useState<ProductRow[]>([])
-  const [stockEntries, setStockEntries] = useState<StockEntry[]>([])
-  const [stockLines, setStockLines] = useState<StockEntryLineRow[]>([])
   const [returnLines, setReturnLines] = useState<ReturnLineRow[]>([])
-  // Giá vốn hàng trả ĐÃ NHẬP LẠI KHO theo phiếu — trừ khỏi giá vốn (mig 192).
-  const [returnCosts, setReturnCosts] = useState<Awaited<ReturnType<typeof fetchReturnCosts>>>(new Map())
-  // Giá vốn bình quân mỗi đơn vị cơ sở do hàm một lượt gộp sẵn; `null` = đọc từng bảng (tính từ `stockLines`).
-  const [giaVonMotLuot, setGiaVonMotLuot] = useState<Map<string, number> | null>(null)
+  /** Bảng giá nhập — giá vốn = SL × giá nhập của đúng đơn vị dòng (chủ nhà 10/12/2026). */
+  const [bangGiaNhap, setBangGiaNhap] = useState<Map<string, GiaNhap[]>>(new Map())
   const [loadError, setLoadError] = useState<string | null>(null)
   const [truncated, setTruncated] = useState(false)
 
@@ -175,22 +165,26 @@ export default function EmployeesReportPage() {
       /* ⚠ MỘT LƯỢT QUA HÀM MÁY CHỦ — chủ nhà 03/11/2026: "Kiểm tra lại tại sao phần báo cáo lại load lâu thế". Đọc từng bảng
          là ~90 câu, hai đợt nối đuôi (hoá đơn → 21 lô dòng hoá đơn + 22 lô dòng kho + 20 lô soát phiếu xuất của HĐ huỷ, mỗi
          câu kèm đếm `count: exact`): sổ thử một tháng 3.000 HĐ mất 6,4–6,7 s. `bao_cao_so_ban` (mig 204/256 — cùng hàm Báo cáo
-         tổng hợp đọc) trả ĐÚNG các dòng thô ấy + giá vốn gộp sẵn theo mặt hàng trong MỘT câu, đi CÙNG ĐỢT với danh mục; số ra
-         y hệt (`tuMotLuot`). Sổ chưa có hàm → đọc từng bảng như cũ (nhánh dưới). Bảng tra cứu (khách, mặt hàng, người dùng)
-         vẫn đọc đủ theo trang. */
-      const [mot, usersRes, customersRes, productsRes] = await Promise.all([
+         tổng hợp đọc) trả ĐÚNG các dòng thô ấy trong MỘT câu, đi CÙNG ĐỢT với danh mục; số ra y hệt (`tuMotLuot`). Sổ chưa có
+         hàm → đọc từng bảng như cũ (nhánh dưới). Bảng tra cứu (khách, mặt hàng, người dùng, bảng giá nhập) vẫn đọc đủ theo trang.
+         Giá vốn = SL × giá nhập của dòng (chủ nhà 10/12/2026) — không đọc phiếu kho. Màn riêng "Hàng bán theo nhân viên" không
+         có giá vốn → không đọc bảng giá nhập / "Giá vốn" của sản phẩm. */
+      const [mot, usersRes, customersRes, productsRes, giaNhap] = await Promise.all([
         docSoBanMotLuot(supabase, range.from, range.to),
         fetchOrgRows<UserRow>(supabase, "users", orgId, "id, full_name, role, is_active", "đọc nhân viên"),
         fetchOrgRows<CustomerRow>(supabase, "customers", orgId, "id, store_name, group_id, channel", "đọc khách hàng"),
         fetchOrgRows<ProductRow>(
           supabase, "products", orgId,
-          `id, sku, name, base_unit, sell_price, primary_supplier_id, ${COT_SP_QUY_DOI}`, "đọc mặt hàng"
+          `id, sku, name, base_unit, sell_price, primary_supplier_id, ${chiHangBan ? "" : "cost_price, "}${COT_SP_QUY_DOI}`,
+          "đọc mặt hàng"
         ),
+        chiHangBan ? Promise.resolve(KHONG_GIA_NHAP) : docGiaNhapBaoCao(supabase),
       ])
-      const tranDanhMuc = usersRes.truncated || customersRes.truncated || productsRes.truncated
+      const tranDanhMuc = usersRes.truncated || customersRes.truncated || productsRes.truncated || giaNhap.truncated
       if (conMoi()) setUsers(usersRes.rows)
       if (conMoi()) setCustomers(customersRes.rows)
       if (conMoi()) setProducts(productsRes.rows)
+      if (conMoi()) setBangGiaNhap(giaNhap.bang)
       if (mot) {
         soHd = mot.hd.length
         if (conMoi()) setTruncated(tranDanhMuc)
@@ -199,50 +193,26 @@ export default function EmployeesReportPage() {
         if (conMoi()) setLines(mot.dongHd)
         if (conMoi()) setReturns(mot.tra)
         if (conMoi()) setReturnLines(mot.dongTra)
-        // Giá vốn bình quân mỗi đơn vị cơ sở đã gộp ở máy chủ (cùng luật phiếu xuất mig 228) — không tải dòng kho.
-        if (conMoi()) setGiaVonMotLuot(mot.giaVonCoSo)
-        if (conMoi()) setStockEntries([])
-        if (conMoi()) setStockLines([])
-        if (conMoi()) setReturnCosts(mot.giaVonTra)
         return
       }
-      /* ⚠ PHIẾU XUẤT HỎNG THÌ NÉM. Bản cũ chỉ `console.error` rồi đọc
-         `rows` rỗng → giá vốn 0 → lợi nhuận và hoa hồng phồng lên. */
-      const [invoiceRes, returnsRes, stockEntriesRes] =
-        await Promise.all([
-          fetchRevenueInvoicesDu(supabase, orgId, range),
-          fetchReturnsRowsDu(supabase, orgId, range),
-          // Màn riêng "Hàng bán theo nhân viên" không có giá vốn → không đọc phiếu xuất / dòng kho / giá vốn hàng trả.
-          chiHangBan ? Promise.resolve(KHONG_PHIEU_KHO) : fetchPostedStockEntries(supabase, orgId, range, "export"),
-        ])
+      const [invoiceRes, returnsRes] = await Promise.all([
+        fetchRevenueInvoicesDu(supabase, orgId, range),
+        fetchReturnsRowsDu(supabase, orgId, range),
+      ])
       const invoiceList = invoiceRes.rows
       const returnsRows = returnsRes.rows
       soHd = invoiceList.length
-      if (conMoi()) setTruncated(
-        invoiceRes.truncated || returnsRes.truncated || tranDanhMuc || stockEntriesRes.truncated
-      )
-      const invoiceIds = invoiceList.map((o) => o.id)
-      const stockEntryIds = stockEntriesRes.rows.map((e) => e.id)
-      const returnIds = returnsRows.map((r) => r.id)
-      /* ⚠ CẢ BA ĐỀU PHẢI PHÂN TRANG. Trước đây chỉ `fetchInvoiceLines` phân
-         trang, còn dòng kho và dòng trả nằm ngay cạnh trong cùng
-         `Promise.all` thì đọc trần — quá 1.000 dòng là API trả đúng 1.000,
-         không lỗi, và giá vốn thiếu kéo hoa hồng sai theo. */
-      /* Giá vốn hàng trả đọc hỏng thì NÉM như ba bảng kia — 0 là lãi hạ oan. */
-      const [linesList, stockLinesList, returnLinesList, returnCostMap] = await Promise.all([
-        fetchInvoiceLines(supabase, invoiceIds),
-        fetchStockEntryLines(supabase, stockEntryIds),
-        fetchReturnLines(supabase, returnIds),
-        chiHangBan ? Promise.resolve(new Map() as Awaited<ReturnType<typeof fetchReturnCosts>>) : fetchReturnCosts(supabase, returnIds),
+      if (conMoi()) setTruncated(invoiceRes.truncated || returnsRes.truncated || tranDanhMuc)
+      /* ⚠ CẢ HAI ĐỀU PHẢI PHÂN TRANG: quá 1.000 dòng là API trả đúng 1.000, không lỗi — giá vốn / doanh thu thiếu kéo hoa
+         hồng sai theo. Đọc hỏng thì NÉM (dải báo lỗi). */
+      const [linesList, returnLinesList] = await Promise.all([
+        fetchInvoiceLines(supabase, invoiceList.map((o) => o.id)),
+        fetchReturnLines(supabase, returnsRows.map((r) => r.id)),
       ])
       if (conMoi()) setInvoices(invoiceList)
       if (conMoi()) setLines(linesList)
       if (conMoi()) setReturns(returnsRows)
-      if (conMoi()) setGiaVonMotLuot(null)
-      if (conMoi()) setStockEntries(stockEntriesRes.rows)
-      if (conMoi()) setStockLines(stockLinesList)
       if (conMoi()) setReturnLines(returnLinesList)
-      if (conMoi()) setReturnCosts(returnCostMap)
     } catch (err) {
       if (conMoi()) setLoadError(errorMessage(err))
       loiNap = errorMessage(err)
@@ -280,8 +250,10 @@ export default function EmployeesReportPage() {
     return m
   }, [products])
 
-  // Giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ theo mặt hàng trong kỳ (một lượt: máy chủ đã gộp; từng bảng: từ dòng kho).
-  const avgCostMap = useMemo(() => giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines), [giaVonMotLuot, stockLines])
+  /** Danh mục kèm giá nhập — giá vốn một dòng = SL × giá nhập đúng đơn vị dòng (`gia-von-nhap.ts`, chủ nhà 10/12/2026). */
+  const soGv = useMemo(() => soGiaVon(productMap, bangGiaNhap), [productMap, bangGiaNhap])
+  /** Giá vốn hàng trả theo phiếu (dòng trả × giá nhập). */
+  const giaVonTra = useMemo(() => giaVonTraTheoPhieu(returnLines, soGv), [returnLines, soGv])
 
   // Map invoice_id -> [dòng hóa đơn]
   /* ⚠ BỎ DÒNG HÀNG ĐỔI (`is_exchange`) — không phải hàng bán (cùng luật Báo cáo tổng hợp, `dungDongBan`). Tính vào là
@@ -524,22 +496,15 @@ export default function EmployeesReportPage() {
   /**
    * ⚠ LÃI GỘP THUẦN (chủ nhà 25/09/2026: "Rà soát lại toàn bộ doanh số tính bằng
    *   số đi - số trả"). Doanh thu = hóa đơn − hàng trả quy về nhân viên; giá vốn =
-   *   giá vốn dòng hóa đơn − giá vốn hàng trả đã nhập lại kho (lọc mặt hàng như
-   *   dòng hóa đơn). Bản cũ lấy nguyên tiền hóa đơn — hoa hồng tính trên số phồng.
+   *   giá vốn dòng hóa đơn − giá vốn dòng hàng trả (lọc mặt hàng như dòng hóa đơn),
+   *   mỗi dòng = SL × giá nhập đúng đơn vị (chủ nhà 10/12/2026). Bản cũ lấy nguyên
+   *   tiền hóa đơn — hoa hồng tính trên số phồng.
    */
   const profitRows: ProfitRow[] = useMemo(() => {
     // Chỉ tính khi đang xem mối quan tâm này (xem salesRows).
     if (variant !== "profit") return []
     const hoaDon = hoaDonTheoLoc.filter((o) => matchSearchUser(o.sales_user_id) && customerPasses(o.customer_id))
-    const giaVonHoaDon = (invoiceId: string) => {
-      let cogs = 0
-      for (const l of linesByInvoice.get(invoiceId) || []) {
-        if (!productPasses(l.product_id)) continue
-        // SL cơ sở × giá vốn mỗi đơn vị cơ sở.
-        cogs += soLuongCoSoDongHd(l, productMap.get(l.product_id)) * (avgCostMap.get(l.product_id) || 0)
-      }
-      return cogs
-    }
+    const giaVonHoaDon = (invoiceId: string) => giaVonCacDong(linesByInvoice.get(invoiceId), soGv, productPasses)
     const tra = returnsTheoNv.map((x) => x.r)
     const nv = new Map(returnsTheoNv.map((x) => [x.r.id, x.uid] as const))
     return congLoiNhuanNhanVien({
@@ -547,7 +512,7 @@ export default function EmployeesReportPage() {
       giaVonHoaDon,
       phieuTra: tra,
       nvPhieuTra: nv,
-      giaVonTra: returnCosts,
+      giaVonTra,
       matHangQua: productPasses,
     })
       .map((r) => {
@@ -565,7 +530,7 @@ export default function EmployeesReportPage() {
       })
       .sort((a, b) => b.profit - a.profit)
   }, [
-    variant, hoaDonTheoLoc, linesByInvoice, avgCostMap, returnsTheoNv, returnCosts, userMap, productMap,
+    variant, hoaDonTheoLoc, linesByInvoice, soGv, returnsTheoNv, giaVonTra, userMap,
     matchSearchUser, customerPasses, productPasses,
   ])
 
@@ -1004,9 +969,6 @@ export default function EmployeesReportPage() {
   }
 
   if (authLoading) return <Skeleton className="h-64" />
-
-  // suppress unused warning
-  void stockEntries
 
   const totalsSales = salesRows.reduce(
     (acc, r) => ({

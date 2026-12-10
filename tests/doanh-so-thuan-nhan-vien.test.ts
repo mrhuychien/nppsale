@@ -14,9 +14,10 @@ import {
  *
  * ⚠ CHỦ NHÀ 25/09/2026 (mig 192): "Rà soát lại toàn bộ doanh số tính bằng số đi -
  *   số trả". Doanh thu = hóa đơn đã ghi sổ − hàng trả trừ trong kỳ; lãi gộp = doanh
- *   thu thuần − (giá vốn xuất − giá vốn hàng trả đã nhập lại kho). Bản cũ của các
- *   tab này lấy nguyên tiền hóa đơn − giá vốn xuất: lãi / hoa hồng phồng đúng bằng
- *   số hàng khách trả.
+ *   thu thuần − (giá vốn bán − giá vốn hàng trả). Bản cũ của các tab này lấy nguyên
+ *   tiền hóa đơn − giá vốn xuất: lãi / hoa hồng phồng đúng bằng số hàng khách trả.
+ * ⚠ CHỦ NHÀ 10/12/2026: "lấy luôn giá bán - giá nhập" — giá vốn mỗi dòng (bán / trả) = SL × giá
+ *   nhập của đúng đơn vị dòng (`gia-von-nhap.ts`), không đọc phiếu xuất / phiếu nhập lại kho.
  */
 const ROOT = resolve(__dirname, "..")
 const read = (p: string) => readFileSync(resolve(ROOT, p), "utf-8")
@@ -132,22 +133,24 @@ describe("congLoiNhuanTheoNgay — lãi gộp thuần theo ngày", () => {
 })
 
 describe("reports/sales — tab Lợi nhuận / Nhân viên dùng số thuần", () => {
-  it("đọc giá vốn hàng trả (hỏng thì ném, không nuốt)", () => {
+  it("đọc bảng giá nhập cùng đợt danh mục (hỏng thì ném, không nuốt)", () => {
     const i = SALES.indexOf("const load = useCallback")
     const than = SALES.slice(i, SALES.indexOf("}, [", i))
-    expect(than).toContain("fetchReturnCosts(supabase, returnsRes.rows.map((r) => r.id))")
+    expect(than).toContain("docGiaNhapBaoCao(supabase)")
     expect(than).toContain("setLoadError(errorMessage(err))")
+    expect(SALES).toContain("const giaVonTra = useMemo(() => giaVonTraTheoPhieu(returnLines, soGv), [returnLines, soGv])")
   })
-  it("Lợi nhuận: hóa đơn − hàng trả, giá vốn xuất − giá vốn hàng trả", () => {
+  it("Lợi nhuận: hóa đơn − hàng trả, giá vốn bán − giá vốn hàng trả", () => {
     const f = memo(SALES, "profitRows")
-    expect(f).toContain("congLoiNhuanTheoNgay({ hoaDon: filteredInvoices, phieuTra: filteredReturns, giaVonXuat, giaVonTra })")
-    expect(f).toContain("returnCosts.get(r.id)")
+    expect(f).toContain("congLoiNhuanTheoNgay({ hoaDon: filteredInvoices, phieuTra: filteredReturns, giaVonXuat, giaVonTra: gvTra })")
+    expect(f).toContain("giaVonTraCuaPhieu(giaVonTra.get(r.id), supplierPasses)")
   })
   it("Nhân viên: doanh thu / giá vốn / TB-HĐ thuần, phiếu chưa gán không rơi", () => {
     const f = memo(SALES, "employeeRows")
     expect(f).toContain("congLoiNhuanNhanVien({")
     expect(f).toContain("phieuTra: filteredReturns")
-    expect(f).toContain("giaVonTra: returnCosts")
+    expect(f).toMatch(/\bgiaVonTra,/)
+    expect(f).toContain("const giaVonHoaDon = (invoiceId: string) => giaVonCacDong(lineByInvoice.get(invoiceId), soGv)")
     expect(f).toContain("aov: r.orders > 0 ? r.revenue / r.orders : 0")
     expect(f).toContain("Chưa gán nhân viên")
     expect(SALES).toContain("nhanVienPhieuTra(returns, invoices)")
@@ -161,14 +164,16 @@ describe("reports/sales — tab Lợi nhuận / Nhân viên dùng số thuần",
 })
 
 describe("reports/employees — Lợi nhuận / Theo sản phẩm / Theo khách hàng dùng số thuần", () => {
-  it("đọc giá vốn hàng trả cùng lượt với ba bảng dòng", () => {
-    expect(NV).toContain("fetchReturnCosts(supabase, returnIds)")
-    expect(NV).toContain("setReturnCosts(returnCostMap)")
+  it("giá vốn hàng trả = dòng trả × giá nhập (bảng giá nhập đọc cùng đợt danh mục)", () => {
+    expect(NV).toContain("docGiaNhapBaoCao(supabase)")
+    expect(NV).toContain("const giaVonTra = useMemo(() => giaVonTraTheoPhieu(returnLines, soGv), [returnLines, soGv])")
+    expect(NV).not.toMatch(/fetchReturnCosts\(|setReturnCosts\(/)
   })
   it("Lợi nhuận: congLoiNhuanNhanVien với phiếu trả đã quy NV + giá vốn hàng trả", () => {
     const f = memo(NV, "profitRows: ProfitRow[]")
     expect(f).toContain("congLoiNhuanNhanVien({")
-    expect(f).toContain("giaVonTra: returnCosts")
+    expect(f).toMatch(/\bgiaVonTra,/)
+    expect(f).toContain("const giaVonHoaDon = (invoiceId: string) => giaVonCacDong(linesByInvoice.get(invoiceId), soGv, productPasses)")
     expect(f).toContain("matHangQua: productPasses")
     expect(f).toContain("returnsTheoNv")
   })

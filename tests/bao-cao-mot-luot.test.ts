@@ -7,7 +7,6 @@ import { readFileSync } from "node:fs"
 import { laThieuHam, goiMotLuot } from "@/lib/bao-cao/mot-luot"
 import { tuMotLuot, dungDongBan } from "@/lib/bao-cao/nap-ban-hang"
 import { tinhTonTuTho } from "@/lib/bao-cao/nap-kho"
-import { giaVonBinhQuanCoSo } from "@/lib/analytics/sales"
 import { congBan, danhMucRong } from "@/lib/bao-cao/cong"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
@@ -29,7 +28,11 @@ describe("gọi hàm máy chủ: chưa có hàm thì lùi, lỗi khác thì NÉM
 
 describe("kết quả một lượt → cùng dạng dòng như đọc từng bảng", () => {
   const dm = danhMucRong()
-  dm.sp.set("sua", { ten: "Sữa", sku: "S", thuongHieu: "", ncc: "", donViCoSo: "hộp", donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }] })
+  // Giá vốn = giá nhập (chủ nhà 10/12/2026): 25đ / hộp trong bảng giá nhập; "Giá vốn" ở sản phẩm 15đ chỉ là đường lùi.
+  dm.sp.set("sua", {
+    ten: "Sữa", sku: "S", thuongHieu: "", ncc: "", donViCoSo: "hộp", donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }],
+    giaNhap: [{ unit_name: "hộp", price: 25 }], giaVonMacDinh: 15,
+  })
   const mot = {
     hd: [{ id: "h1", invoice_code: "HD1", invoice_date: "2026-09-10", order_id: null, status: "posted", total: "1100", subtotal: "1000", vat: "100", customer_id: "k1", sales_user_id: null, posted_by: "u1", payment_terms: "COD" }],
     dong_hd: [{ id: "l1", invoice_id: "h1", product_id: "sua", unit_name: "thùng", conversion_factor: 24, quantity: 1, unit_price: 1000, line_total: 1000, is_exchange: false }],
@@ -46,18 +49,16 @@ describe("kết quả một lượt → cùng dạng dòng như đọc từng b�
     expect(tho.traThem.get("r1")).toEqual({ ma: "TH-1", lyDo: "Hỏng", tuSinh: true })
     expect(tho.thieu).toBe(false)
   })
-  it("giá vốn bình quân = như giaVonBinhQuanCoSo trên chính các dòng phiếu xuất", () => {
-    const cu = giaVonBinhQuanCoSo([
-      { product_id: "sua", quantity: 24, qty_in_base_uom: 24, conversion_factor_snapshot: 24, unit_cost: 20 },
-      { product_id: "sua", quantity: 24, qty_in_base_uom: 24, conversion_factor_snapshot: 24, unit_cost: 20 },
-    ])
-    expect(tho.giaVonCoSo.get("sua")).toBe(cu.get("sua"))
-    expect(tho.giaVonTra.get("r1")!.total).toBe(40)
+  it("giá vốn = SL × giá nhập của dòng — `gv` / `gv_tra` của hàm (giá phiếu xuất 20đ, còn cho bản app cũ) bị bỏ qua", () => {
+    expect(Object.keys(tho)).not.toContain("giaVonCoSo")
+    const out = dungDongBan({ hoaDon: tho.hd, dongHd: tho.dongHd, tra: tho.tra, dongTra: tho.dongTra, nvTra: new Map(), dm })
+    // 1 thùng (hệ số chụp 24) × 25 · 2 hộp trả × 25.
+    expect(out.dong.map((d) => [d.loai, d.giaVon])).toEqual([[1, 24 * 25], [-1, 2 * 25]])
   })
   it("dựng dòng bán ra đúng doanh thu thuần / giá vốn", () => {
-    const out = dungDongBan({ hoaDon: tho.hd, dongHd: tho.dongHd, tra: tho.tra, dongTra: tho.dongTra, giaVonCoSo: tho.giaVonCoSo, giaVonTra: tho.giaVonTra, nvTra: new Map(), dm })
+    const out = dungDongBan({ hoaDon: tho.hd, dongHd: tho.dongHd, tra: tho.tra, dongTra: tho.dongTra, nvTra: new Map(), dm })
     const t = congBan(out.dong)
-    expect([t.rev, t.ret, t.net, t.cost]).toEqual([1100, 100, 1000, 24 * 20 - 40])
+    expect([t.rev, t.ret, t.net, t.cost]).toEqual([1100, 100, 1000, 24 * 25 - 2 * 25])
   })
   it("tồn kho: bán 30 ngày + ngày bán gần nhất từ dòng một lượt, bỏ hàng đổi", () => {
     const r = tinhTonTuTho(

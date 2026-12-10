@@ -23,13 +23,19 @@ import {
   fetchAllOrdersDu,
   fetchRevenueInvoicesDu,
   fetchReturnsRowsDu,
-  fetchReturnCosts,
-  fetchCogsForRange,
-  fetchStockEntryLines,
-  giaTriDongKho,
+  fetchInvoiceLines,
+  fetchReturnLines,
+  fetchOrgRows,
   type SalesOrderRow,
   type RevenueInvoiceRow,
 } from "@/lib/analytics/sales"
+import {
+  docGiaNhapBaoCao,
+  giaVonCacDong,
+  giaVonTraTheoPhieu,
+  soGiaVon,
+  type HangGiaVon,
+} from "@/lib/analytics/gia-von-nhap"
 import { docDuHoacNem, docTheoLoId } from "@/lib/supabase/aggregate"
 import { errorMessage } from "@/lib/errors"
 import { ReportLoadNotice } from "../_components/report-load-notice"
@@ -56,7 +62,7 @@ interface CashReceiptRow {
 interface ReturnCuoiNgay extends ChungTuCuoiNgay {
   id: string
   amount: number
-  /** Giá vốn hàng trả ĐÃ nhập lại kho — trừ vào giá vốn. */
+  /** Giá vốn hàng trả (dòng trả × giá nhập) — trừ vào giá vốn. */
   cost: number
 }
 
@@ -78,8 +84,7 @@ export default function EndOfDayPage() {
   // Hóa đơn ghi sổ trong ngày — DOANH THU tính theo hóa đơn (chủ nhà 24/09/2026).
   const [delivered, setDelivered] = useState<RevenueInvoiceRow[]>([])
   const [returnRows, setReturnRows] = useState<ReturnCuoiNgay[]>([])
-  const [cogs, setCogs] = useState(0)
-  /** Giá vốn theo phiếu xuất của CHÍNH từng hoá đơn trong ngày — dùng khi đang lọc. */
+  /** Giá vốn từng hoá đơn trong ngày = Σ SL dòng × giá nhập đúng đơn vị (chủ nhà 10/12/2026). */
   const [giaVonHd, setGiaVonHd] = useState<Map<string, number>>(() => new Map())
   const [cashReceipts, setCashReceipts] = useState<CashReceiptRow[]>([])
   const [expenses, setExpenses] = useState<ExpenseRow[]>([])
@@ -106,11 +111,14 @@ export default function EndOfDayPage() {
       setLoading(true)
       setLoadError(null)
       const orgId = user.org_id
-      const [allRes, delivRes, retRes, cogsRes, cashRes, expRes] = await Promise.all([
+      const [allRes, delivRes, retRes, hangRes, giaNhap, cashRes, expRes] = await Promise.all([
         fetchAllOrdersDu(supabase, orgId, range),
         fetchRevenueInvoicesDu(supabase, orgId, range),
         fetchReturnsRowsDu(supabase, orgId, range),
-        fetchCogsForRange(supabase, orgId, range),
+        fetchOrgRows<{ id: string } & HangGiaVon>(
+          supabase, "products", orgId, "id, base_unit, cost_price, units:product_units(unit_name, conversion)", "đọc mặt hàng"
+        ),
+        docGiaNhapBaoCao(supabase),
         docDuHoacNem<CashReceiptRow>(
           (from, to) =>
             supabase
@@ -138,13 +146,13 @@ export default function EndOfDayPage() {
          doanh số tính bằng số đi - số trả"). Bản cũ trừ TỔNG hàng trả cả ngày vào
          doanh thu ĐÃ LỌC — chọn một khách là trừ cả hàng trả của khách khác, doanh
          thu thuần âm oan. Đọc thêm người lập phiếu và NV / hình thức của hóa đơn
-         gắn phiếu (hóa đơn có thể của ngày trước), cùng giá vốn hàng trả. */
+         gắn phiếu (hóa đơn có thể của ngày trước), cùng dòng hàng trả (giá vốn hàng trả). */
       const retIds = retRes.rows.map((r) => r.id)
       const hdTrongNgay = new Map(delivRes.rows.map((i) => [i.id, i]))
       const hdThieu = retRes.rows
         .map((r) => r.invoice_id)
         .filter((id): id is string => !!id && !hdTrongNgay.has(id))
-      const [nguoiLap, hdKhac, giaVonTra, phieuHd] = await Promise.all([
+      const [nguoiLap, hdKhac, dongTra, dongHd] = await Promise.all([
         docTheoLoId<{ id: string; requested_by: string | null }>(
           retIds,
           (lo, from, to) =>
@@ -167,27 +175,20 @@ export default function EndOfDayPage() {
               .range(from, to),
           "đọc hóa đơn gắn phiếu trả"
         ),
-        fetchReturnCosts(supabase, retIds),
-        // Phiếu xuất của từng hoá đơn trong ngày — giá vốn của đúng các hoá đơn đang lọc.
-        docTheoLoId<{ id: string; stock_entry_id: string | null }>(
-          delivRes.rows.map((i) => i.id),
-          (lo, from, to) =>
-            supabase
-              .from("sales_invoices")
-              .select("id, stock_entry_id", { count: "exact" })
-              .in("id", lo)
-              .order("id")
-              .range(from, to),
-          "đọc phiếu xuất của hoá đơn"
-        ),
+        fetchReturnLines(supabase, retIds),
+        // Dòng của từng hoá đơn trong ngày (bỏ hàng đổi) — giá vốn = SL × giá nhập, của đúng các hoá đơn đang lọc.
+        fetchInvoiceLines(supabase, delivRes.rows.map((i) => i.id)),
       ])
-      const hdCuaPhieu = new Map<string, string>()
-      for (const h of phieuHd) if (h.stock_entry_id) hdCuaPhieu.set(h.stock_entry_id, h.id)
-      const gvHd = new Map<string, number>()
-      for (const l of await fetchStockEntryLines(supabase, Array.from(hdCuaPhieu.keys()))) {
-        const hd = hdCuaPhieu.get(l.entry_id)
-        if (hd) gvHd.set(hd, (gvHd.get(hd) || 0) + giaTriDongKho(l))
+      const so = soGiaVon(hangRes.rows, giaNhap.bang)
+      const dongTheoHd = new Map<string, typeof dongHd>()
+      for (const l of dongHd) {
+        const a = dongTheoHd.get(l.invoice_id)
+        if (a) a.push(l)
+        else dongTheoHd.set(l.invoice_id, [l])
       }
+      const gvHd = new Map<string, number>()
+      dongTheoHd.forEach((ls, hd) => gvHd.set(hd, giaVonCacDong(ls, so)))
+      const giaVonTra = giaVonTraTheoPhieu(dongTra, so)
       const lapBoi = new Map(nguoiLap.map((r) => [r.id, r.requested_by]))
       const hdCua = new Map<string, { sales_user_id: string | null; payment_terms?: string | null }>(
         [...delivRes.rows, ...hdKhac].map((i) => [i.id, i])
@@ -205,13 +206,12 @@ export default function EndOfDayPage() {
         }
       })
       if (conMoi()) setTruncated(
-        allRes.truncated || delivRes.truncated || retRes.truncated || cogsRes.truncated ||
+        allRes.truncated || delivRes.truncated || retRes.truncated || hangRes.truncated || giaNhap.truncated ||
           cashRes.truncated || expRes.truncated
       )
       if (conMoi()) setOrders(allRes.rows)
       if (conMoi()) setDelivered(delivRes.rows)
       if (conMoi()) setReturnRows(rows)
-      if (conMoi()) setCogs(cogsRes.cogs)
       if (conMoi()) setGiaVonHd(gvHd)
       if (conMoi()) setCashReceipts(cashRes.rows)
       if (conMoi()) setExpenses(expRes.rows)
@@ -253,14 +253,15 @@ export default function EndOfDayPage() {
   // Hàng trả của ĐÚNG những khách / NV / người tạo đang lọc — không phải cả ngày.
   const returnsValue = filteredReturns.reduce((s, r) => s + r.amount, 0)
   const netRevenue = revenue - returnsValue
-  /* Lãi gộp = thuần − (giá vốn − giá vốn hàng trả đã nhập lại kho).
-     - Không lọc: giá vốn = phiếu xuất của CẢ ngày (khớp Tài chính), giá vốn trả của mọi phiếu trả trong ngày.
-     - ⚠ ĐANG LỌC: giá vốn = phiếu xuất của CHÍNH các hoá đơn đã lọc, giá vốn trả của các phiếu trả đã lọc. Bản cũ lấy
-       doanh thu ĐÃ LỌC trừ giá vốn CẢ NGÀY → chọn một khách là LN gộp âm vô lý (rà báo cáo 09/10/2026). */
-  const dangLoc = customerFilter.length > 0 || salesUserFilter.length > 0 || !!creatorFilter || !!paymentMethodFilter
-  const giaVonBan = dangLoc ? filteredDelivered.reduce((s, o) => s + (giaVonHd.get(o.id) || 0), 0) : cogs
-  const returnsCost = (dangLoc ? filteredReturns : returnRows).reduce((s, r) => s + r.cost, 0)
+  /* Lãi gộp = thuần − (giá vốn bán − giá vốn hàng trả); giá vốn mỗi dòng = SL × giá nhập đúng đơn vị (chủ nhà 10/12/2026:
+     "Lợi nhuận ko cần phức tạp vậy, lấy luôn giá bán - giá nhập") — như Tài chính / Báo cáo tổng hợp.
+     ⚠ Giá vốn của CHÍNH các hoá đơn / phiếu trả đã lọc. Bản cũ (khi lọc) lấy doanh thu ĐÃ LỌC trừ giá vốn CẢ NGÀY → chọn
+     một khách là LN gộp âm vô lý (rà báo cáo 09/10/2026). */
+  const giaVonBan = filteredDelivered.reduce((s, o) => s + (giaVonHd.get(o.id) || 0), 0)
+  const returnsCost = filteredReturns.reduce((s, r) => s + r.cost, 0)
   const grossProfit = netRevenue - (giaVonBan - returnsCost)
+  // Tiền mặt (phiếu thu, chi phí) là của cả NPP — đang lọc thì ghi rõ là không theo bộ lọc.
+  const dangLoc = customerFilter.length > 0 || salesUserFilter.length > 0 || !!creatorFilter || !!paymentMethodFilter
   const cashIn = cashReceipts
     .filter((r) => r.status === "received")
     .reduce((s, r) => s + Number(r.submitted_amount || 0), 0)

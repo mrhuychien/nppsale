@@ -57,7 +57,8 @@ describe("mig 192 — một luật trừ doanh số, khớp công nợ", () => {
     }
   })
 
-  it("P&L: doanh thu thuần + giá vốn thuần (trừ giá vốn hàng trả đã nhập lại kho)", () => {
+  // Bản mig 192 của finance_pnl — mig 266 (10/12/2026) thay giá vốn bằng SL × giá nhập (tests/gia-von-nhap.test.ts).
+  it("P&L (mig 192): doanh thu thuần + giá vốn thuần (trừ giá vốn hàng trả đã nhập lại kho)", () => {
     const i = MIG.indexOf("CREATE FUNCTION public.finance_pnl")
     const body = khong(MIG.slice(i, MIG.indexOf("$fn$;", i)))
     expect(body).toContain("rev.revenue - tra.value")
@@ -90,12 +91,16 @@ describe("helper TS dùng chung", () => {
     const i = S.indexOf("export async function fetchReturnLines")
     expect(S.slice(i, i + 900)).toContain('.eq("is_exchange", false)')
   })
-  it("giá vốn hàng trả đọc đúng phiếu nhập của complete_return, theo đơn vị cơ sở", () => {
-    const i = S.indexOf("export async function fetchReturnCosts")
-    const body = S.slice(i, S.indexOf("\n}\n", i))
-    expect(body).toContain("`Nhập lại từ phiếu trả ${id}`")
-    expect(body).toContain('.eq("type", "import")')
-    expect(body).toContain("qty_in_base_uom")
+  /* Giá vốn = giá nhập (chủ nhà 10/12/2026): hàng trả trừ giá vốn = dòng trả × giá nhập, KHÔNG còn đọc phiếu nhập lại kho. */
+  it("giá vốn hàng trả = dòng trả (bỏ hàng đổi) × giá nhập đúng đơn vị — không đọc phiếu nhập lại kho", () => {
+    const G = read("src/lib/analytics/gia-von-nhap.ts")
+    const i = G.indexOf("export function giaVonTraTheoPhieu")
+    expect(i).toBeGreaterThan(0)
+    const body = G.slice(i, G.indexOf("\n}\n", i))
+    expect(body).toContain("if (l.is_exchange) continue")
+    expect(body).toContain("giaVonDong(l, so.get(l.product_id))")
+    expect(S).not.toContain("Nhập lại từ phiếu trả")
+    expect(S).not.toContain("fetchReturnCosts")
   })
 })
 

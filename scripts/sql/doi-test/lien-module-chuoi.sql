@@ -803,6 +803,8 @@ DO $t$ DECLARE e uuid; e2 uuid; r record; h uuid; v text; j jsonb; BEGIN
   PERFORM pg_temp.ghi('E3', 'xuất 60 sau kiểm kê: E1 0, E2 17; tồn 17',
     pg_temp.so($q$SELECT qty_on_hand FROM batches WHERE batch_code = 'LM-E1'$q$) = 0
     AND pg_temp.so($q$SELECT qty_on_hand FROM batches WHERE batch_code = 'LM-E2'$q$) = 17 AND pg_temp.ton_k('PE') = 17, '');
+  -- ⚠ `gv` của bao_cao_so_ban (giá trị lô đã tiêu) nay chỉ còn cho bản app production cũ: từ mig 266 (10/12/2026) app tính giá
+  --   vốn = SL × giá nhập. Gỡ `gv` khỏi hàm thì bước này đổi sang so `stock_line_consumptions` thôi.
   j := bao_cao_so_ban(pg_temp.hn(), pg_temp.hn());
   PERFORM pg_temp.ghi('E3', 'giá vốn trên báo cáo = 45×4.000 + 15×5.000 = 255.000 (khớp lô đã tiêu)',
     (SELECT (g->>'tien')::numeric FROM jsonb_array_elements(j->'gv') g WHERE g->>'product_id' = pg_temp.c('PE')::text) = 255000

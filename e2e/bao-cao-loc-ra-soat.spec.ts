@@ -4,7 +4,11 @@ import { dangNhap, FAKE } from "./helpers"
 /**
  * ⚠ CHỦ NHÀ 09/10/2026: "rà soát lại phần báo cáo xem các bộ lọc có hoạt động không?" — Báo cáo tổng hợp.
  *   Dữ liệu RIÊNG của spec này (khách "Khách Rà Lọc", hàng A / B của hai NCC), hàm máy chủ `bao_cao_so_ban` do bộ giả
- *   tính đúng theo cửa sổ ngày (giá vốn bình quân của các phiếu xuất TRONG cửa sổ) như sổ thật.
+ *   tính theo cửa sổ ngày như sổ thật.
+ *
+ *   Giá vốn = SL × GIÁ NHẬP (chủ nhà 10/12/2026: "lấy luôn giá bán - giá nhập"): A có bảng giá nhập 50.000 / hộp (ô Giá
+ *   vốn 70.000 — bảng giá nhập đứng trước), B chỉ có ô Giá vốn 40.000. Phiếu xuất kho (giá 80.000 / 50.000 / 40.000) vẫn
+ *   để trong sổ giả: báo cáo không còn đọc chúng — đọc lại là lãi gộp ra số khác.
  *
  *   Tháng 9:  HD-RL-1 (10/09) A 10 × 100.000 + B 5 × 100.000, giảm cả đơn 150.000 → 1.350.000 (A 900.000, B 450.000;
  *                    giảm A 100.000, B 50.000).
@@ -12,8 +16,9 @@ import { dangNhap, FAKE } from "./helpers"
  *             TR-RL-1 (15/09, gắn HD-RL-1, người lập NV khác) B 1 hộp 90.000 · TR-RL-2 (16/09, không gắn HĐ) A 1 hộp 80.000.
  *             Xuất: A 12 hộp × 50.000, B 5 hộp × 40.000.
  *   Tháng 8:  HD-RL-0 (10/08) A 10 × 100.000; xuất A 10 hộp × 80.000.
- *   → Tháng 9: thuần 1.380.000, giá vốn 12 × 50.000 + 5 × 40.000 = 800.000, lãi gộp 580.000. Bản cũ (một cửa sổ từ đầu
- *     kỳ trước) lấy bình quân A của CẢ tháng 8 + 9 = 63.636 → lãi gộp 416.364, tắt so sánh thì ra 580.000.
+ *   → Tháng 9: thuần 1.380.000; giá vốn bán A 12 × 50.000 + B 5 × 40.000 = 800.000, trừ giá vốn hàng trả B 1 × 40.000 +
+ *     A 1 × 50.000 = 90.000 → 710.000; lãi gộp 670.000. (Giá vốn bình quân phiếu xuất cũ: 580.000; cửa sổ từ đầu kỳ trước:
+ *     416.364. Ô Giá vốn của A đứng trước bảng giá nhập: 430.000.)
  */
 const ORG = "00000000-0000-4000-8000-0000000000a1"
 const OWNER = "00000000-0000-4000-8000-0000000000b1"
@@ -52,9 +57,10 @@ test.beforeAll(async () => {
     { id: NCC_B, org_id: ORG, code: "RLB", name: "NCC Rà Lọc B", status: "active", is_active: true },
   ])
   await them("products", [
-    { id: SP_A, org_id: ORG, sku: "RLA", name: "Hàng rà A", base_unit: "hộp", sell_price: 100000, status: "active", primary_supplier_id: NCC_A, units: [], price_lists: [] },
-    { id: SP_B, org_id: ORG, sku: "RLB", name: "Hàng rà B", base_unit: "hộp", sell_price: 100000, status: "active", primary_supplier_id: NCC_B, units: [], price_lists: [] },
+    { id: SP_A, org_id: ORG, sku: "RLA", name: "Hàng rà A", base_unit: "hộp", sell_price: 100000, cost_price: 70000, status: "active", primary_supplier_id: NCC_A, units: [], price_lists: [] },
+    { id: SP_B, org_id: ORG, sku: "RLB", name: "Hàng rà B", base_unit: "hộp", sell_price: 100000, cost_price: 40000, status: "active", primary_supplier_id: NCC_B, units: [], price_lists: [] },
   ])
+  await them("purchase_price_lists", [{ id: "gn-rl-a", org_id: ORG, product_id: SP_A, unit_name: "hộp", price: 50000 }])
   await them("users", [{ id: NV, org_id: ORG, full_name: "NV Lập Phiếu Trả", role: "sales", is_active: true, created_at: "2026-09-01T00:00:00Z" }])
   await them("customers", [{ id: KH, org_id: ORG, store_name: "Khách Rà Lọc", channel: null, payment_terms: "COD", credit_limit: 0, status: "active" }])
   await them("sales_invoices", [
@@ -104,20 +110,21 @@ test.afterAll(async () => {
   for (const id of ["hd-rl-0", "hd-rl-1", "hd-rl-2"]) await xoa("sales_invoices", "id", id)
   await xoa("customers", "id", KH)
   await xoa("users", "id", NV)
+  await xoa("purchase_price_lists", "id", "gn-rl-a")
   for (const id of [SP_A, SP_B]) await xoa("products", "id", id)
   for (const id of [NCC_A, NCC_B]) await xoa("suppliers", "id", id)
 })
 
 const banHang = (page: Page, them = "") => page.goto(`/bao-cao/ban-hang?${KY}&l_cust=${KH}${them}`)
 
-test("Lãi gộp kỳ này không đổi theo công tắc So với kỳ trước (giá vốn bình quân không trộn kỳ trước)", async ({ page }) => {
+test("Lãi gộp = thuần − SL × giá nhập (bán trừ trả), không đổi theo công tắc So với kỳ trước", async ({ page }) => {
   await dangNhap(page)
   await banHang(page)
   await expect(page.getByTestId("bc-kpi-net")).toContainText("1,4 tr")
-  await expect(page.getByTestId("bc-kpi-gp")).toContainText("580.000")
+  await expect(page.getByTestId("bc-kpi-gp")).toContainText("670.000")
   await page.getByRole("switch", { name: "So với kỳ trước" }).first().click()
   await expect(page).toHaveURL(/ss=0/)
-  await expect(page.getByTestId("bc-kpi-gp")).toContainText("580.000")
+  await expect(page.getByTestId("bc-kpi-gp")).toContainText("670.000")
 })
 
 test("lọc mặt hàng: thẻ Hàng trả, khối Hàng trả, khối Giảm giá và danh sách Hoá đơn cùng một bộ số", async ({ page }) => {

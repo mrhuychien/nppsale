@@ -3,13 +3,8 @@ import { readFileSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { giaNiemYetDonVi, heSoQuyDoi, soLuongCoSo, type SanPhamQuyDoi } from "../src/lib/analytics/units"
 import { congHangBanNhanVien, giaTriNiemYetDong, type SanPhamHangBan } from "../src/lib/analytics/hang-ban-nhan-vien"
-import {
-  giaTriDongKho,
-  giaVonBinhQuanCoSo,
-  soLuongCoSoDongHd,
-  soLuongCoSoDongKho,
-  soLuongCoSoDongTra,
-} from "../src/lib/analytics/sales"
+import { soLuongCoSoDongHd, soLuongCoSoDongKho, soLuongCoSoDongTra } from "../src/lib/analytics/sales"
+import { giaVonDong } from "../src/lib/analytics/gia-von-nhap"
 
 /**
  * ⚠ CHỦ NHÀ 24/09/2026 (Báo cáo > Nhân viên > Hàng bán theo nhân viên):
@@ -136,18 +131,21 @@ describe("SP001945 — Hàng bán theo nhân viên", () => {
 })
 
 describe("giá vốn theo đơn vị cơ sở", () => {
-  it("dòng kho: ưu tiên qty_in_base_uom, rồi quantity × hệ số chụp", () => {
+  it("dòng kho (Xuất – nhập – tồn): ưu tiên qty_in_base_uom, rồi quantity × hệ số chụp", () => {
     expect(soLuongCoSoDongKho({ quantity: 64, qty_in_base_uom: 640, conversion_factor_snapshot: 10 })).toBe(640)
     expect(soLuongCoSoDongKho({ quantity: -64, qty_in_base_uom: null, conversion_factor_snapshot: 10 })).toBe(640)
     expect(soLuongCoSoDongKho({ quantity: -2 })).toBe(2)
-    expect(giaTriDongKho({ quantity: 64, qty_in_base_uom: 640, unit_cost: 11000 })).toBe(640 * 11000)
   })
-  it("giá vốn bình quân là giá mỗi ĐƠN VỊ CƠ SỞ", () => {
-    const avg = giaVonBinhQuanCoSo([
-      { product_id: "p", quantity: 64, qty_in_base_uom: 640, unit_cost: 11000 },
-      { product_id: "p", quantity: 5, qty_in_base_uom: 5, unit_cost: 11000 },
-    ])
-    expect(avg.get("p")).toBe(11000)
+  /* Giá vốn = giá nhập (chủ nhà 10/12/2026). "Giá vốn" của sản phẩm (`cost_price`) là giá mỗi HỘP — 64 khay không phải 64 × giá hộp. */
+  it("giá nhập mặc định là giá mỗi ĐƠN VỊ CƠ SỞ: 64 khay = 640 hộp × giá hộp", () => {
+    const hang = { ...BANH, cost_price: 11000 }
+    expect(giaVonDong({ product_id: "sp1945", unit_name: "khay", quantity: 64, conversion_factor: 10 }, hang)).toBe(640 * 11000)
+    /* Dòng trả không có hệ số chụp → danh mục (thùng = 60 hộp). */
+    expect(giaVonDong({ product_id: "sp1945", unit_name: "thùng", quantity: 2 }, hang)).toBe(120 * 11000)
+    /* Bảng giá nhập có giá KHAY riêng → giá ấy, không quy từ giá hộp. */
+    expect(
+      giaVonDong({ product_id: "sp1945", unit_name: "khay", quantity: 64, conversion_factor: 10 }, { ...hang, gia_nhap: [{ unit_name: "khay", price: 105000 }] })
+    ).toBe(64 * 105000)
   })
   it("dòng hóa đơn / dòng trả quy về cơ sở", () => {
     expect(soLuongCoSoDongHd({ quantity: 64, unit_name: "khay", conversion_factor: 10 }, null)).toBe(640)
@@ -187,14 +185,15 @@ describe("báo cáo không dùng SL thô", () => {
   it("màn nhân viên dùng phần cộng dồn đã quy đổi", () => {
     const s = code(readFileSync(join(ROOT, R, "employees/page.tsx"), "utf-8"))
     expect(s).toContain("congHangBanNhanVien(")
-    expect(s).toContain("giaVonBinhQuanCoSo(")
+    // Giá vốn = SL × giá nhập của ĐÚNG đơn vị dòng (chủ nhà 10/12/2026) — `giaVonCacDong` → `giaNhapDonVi` (hệ số chụp trên dòng).
+    expect(s).toContain("giaVonCacDong(")
     expect(s).toContain("COT_SP_QUY_DOI")
   })
 
   it("lib/analytics/sales đọc cột quy đổi của dòng kho và dòng trả", () => {
     const s = code(readFileSync(join(ROOT, "src/lib/analytics/sales.ts"), "utf-8"))
     expect(s).toMatch(/COT_DONG_KHO =\s*"[^"]*qty_in_base_uom[^"]*conversion_factor_snapshot/)
-    expect(s.match(/\.select\(COT_DONG_KHO/g)?.length).toBe(2)
+    expect(s.match(/\.select\(COT_DONG_KHO/g)?.length).toBe(1)
     expect(s).toContain('"return_id, product_id, unit_name, quantity, line_total, unit_price"')
     expect(s).not.toMatch(/Math\.abs\(Number\(l\.quantity\)\)/)
   })

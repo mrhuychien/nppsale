@@ -29,7 +29,7 @@ export interface DongBan {
   sp: string
   /** Tiền dương (dòng trả cũng dương; dấu nằm ở `loai`). */
   tien: number
-  /** Giá vốn dương: hàng xuất (bán) hoặc hàng trả đã nhập lại kho (trả). */
+  /** Giá vốn dương = SL × giá nhập của đúng đơn vị dòng (`giaVonDong`, chủ nhà 10/12/2026) — dòng bán hoặc dòng trả. */
   giaVon: number
   /** Số lượng đơn vị cơ sở, dương. */
   sl: number
@@ -43,7 +43,7 @@ export interface DongBan {
   tienTT?: number
   /** Giảm giá cả đơn của hoá đơn — chỉ ghi ở dòng đầu mỗi HĐ (chủ nhà: "tính riêng, tính theo đơn"). */
   giamDon?: number
-  /** Dòng bán của mặt hàng CHƯA CÓ GIÁ VỐN trong kỳ (giá vốn đang tính = 0 → lãi gộp phồng). */
+  /** Dòng bán của mặt hàng CHƯA CÓ GIÁ NHẬP ở đơn vị dòng (không bảng giá nhập, không "Giá vốn" ở sản phẩm → giá vốn 0 → lãi phồng). */
   thieuGV?: true
   /** Số trên chứng từ — chỉ để xuất Excel chi tiết dòng (chủ nhà 02/10/2026). */
   goc?: DongGoc
@@ -115,6 +115,12 @@ export interface SanPhamBC {
   /** Giá bán lẻ (đơn vị cơ sở) + bảng giá CHUNG theo đơn vị — để tính giá trị niêm yết. */
   giaBan?: number
   bangGia?: { ten: string; gia: number }[]
+  /**
+   * GIÁ VỐN = GIÁ NHẬP (chủ nhà 10/12/2026, `gia-von-nhap.ts`): bảng giá nhập của mặt hàng (mig 234, giá của đúng đơn vị) và
+   * "Giá vốn" mặc định ở sản phẩm (`cost_price`, mỗi đơn vị cơ sở) — `hangGiaVonTuDanhMuc`.
+   */
+  giaNhap?: { unit_name: string; price: number }[]
+  giaVonMacDinh?: number
 }
 
 /** Danh mục để dịch id → tên và tra chiều của khách / mặt hàng. */
@@ -315,7 +321,8 @@ export interface MaThieuGiaVon {
 
 /**
  * Mã hàng bán ra mà chưa có giá vốn (chủ nhà 27/09/2026: "một số mã hàng chưa có giá vốn, phần
- * Lãi gộp hãy chỉ ra các mã này"). Xếp theo doanh thu giảm dần — mã bán nhiều làm lệch lãi nhiều.
+ * Lãi gộp hãy chỉ ra các mã này"). Từ 10/12/2026 giá vốn = giá nhập: cờ `thieuGV` = dòng bán chưa có giá nhập ở đơn vị đã bán
+ * lẫn "Giá vốn" của sản phẩm (`giaNhapCuaDong` = 0). Xếp theo doanh thu giảm dần — mã bán nhiều làm lệch lãi nhiều.
  */
 export function maChuaCoGiaVon(ls: readonly DongBan[], dm: DanhMucBC): MaThieuGiaVon[] {
   const m = new Map<string, MaThieuGiaVon>()

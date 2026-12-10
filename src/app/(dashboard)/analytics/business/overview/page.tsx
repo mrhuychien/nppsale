@@ -26,8 +26,6 @@ import {
   fetchInvoiceLines,
   fetchReturnsRowsDu,
   fetchReturnLines,
-  fetchReturnCosts,
-  fetchCogsForRange,
   type RevenueInvoiceRow,
   type InvoiceLineRow,
   type ReturnSummaryRow,
@@ -37,6 +35,7 @@ import { docDuHoacNem, docTheoLoId } from "@/lib/supabase/aggregate"
 import { slCoSoDong } from "@/lib/analytics/quy-doi-dong"
 import { errorMessage } from "@/lib/errors"
 import { docSoBanKy, type SoBanTho } from "@/lib/bao-cao/nap-ban-hang"
+import { docGiaNhapBaoCao, giaVonCacDong, soGiaVon, type HangGiaVon } from "@/lib/analytics/gia-von-nhap"
 import { baoNapSauKhiVe } from "@/lib/pos/bao-nap"
 import { CanhBaoThieuDong, LoiTaiBaoCao } from "../../_shared/loi-tai"
 
@@ -54,10 +53,8 @@ interface CustomerGroupRow {
   id: string
   name: string
 }
-interface ProductRow {
-  id: string
-  name: string
-}
+/** Mặt hàng: tên (Top mặt hàng) + đơn vị quy đổi / "Giá vốn" mặc định (giá vốn = SL × giá nhập — chủ nhà 10/12/2026). */
+type ProductRow = { id: string; name: string } & HangGiaVon
 
 /** Tổng tiền trả (không tính hàng đổi) của các phiếu — cùng số trừ doanh thu. */
 const tongTra = (rs: ReadonlyArray<Pick<ReturnSummaryRow, "credit_note_amount">>) =>
@@ -125,7 +122,7 @@ export default function BusinessOverviewPage() {
       /* ⚠ MỘT LƯỢT MỖI KỲ (chủ nhà 03/11/2026: "chuyển nốt các báo cáo cũ đi em"): số bán kỳ này và kỳ trước qua
          `bao_cao_so_ban` — hai lời gọi CÙNG ĐỢT với ba danh mục. Cách cũ: hai đợt nối đuôi, ~90 câu (lô dòng HĐ, lô dòng
          phiếu xuất, lô soát HĐ huỷ — nhân hai kỳ). Sổ chưa có hàm (`null`) → đọc từng bảng như cũ, bên dưới. */
-      const [mot, motTruoc, customersRes, productsRes, usersRes] = await Promise.all([
+      const [mot, motTruoc, customersRes, productsRes, usersRes, giaNhap] = await Promise.all([
         docSoBanKy(supabase, range),
         docSoBanKy(supabase, prev),
         docDuHoacNem<CustomerRow>(
@@ -142,7 +139,7 @@ export default function BusinessOverviewPage() {
           (from, to) =>
             supabase
               .from("products")
-              .select("id, name", { count: "exact" })
+              .select("id, name, base_unit, cost_price, units:product_units(unit_name, conversion)", { count: "exact" })
               .eq("org_id", orgId)
               .order("id")
               .range(from, to),
@@ -158,9 +155,10 @@ export default function BusinessOverviewPage() {
               .range(from, to),
           "đọc danh sách nhân viên"
         ),
+        docGiaNhapBaoCao(supabase),
       ])
       /** Số bán một kỳ — cùng tập dòng ở cả hai đường đọc (`docSoBanKy` ≡ đọc từng bảng). */
-      type SoKy = Pick<SoBanTho, "hd" | "tra" | "dongHd" | "dongTra" | "giaVonTra" | "giaVonXuat">
+      type SoKy = Pick<SoBanTho, "hd" | "tra" | "dongHd" | "dongTra">
       let cur: SoKy
       let truoc: SoKy
       let tranSoBan = false
@@ -168,7 +166,7 @@ export default function BusinessOverviewPage() {
         cur = mot
         truoc = motTruoc
       } else {
-        const [invRes, prevInvRes, retRes, prevRetRes, cogsRes, prevCogsRes] = await Promise.all([
+        const [invRes, prevInvRes, retRes, prevRetRes] = await Promise.all([
           // Doanh thu theo HÓA ĐƠN đã ghi sổ (chủ nhà 24/09/2026), không theo đơn.
           /* ⚠ BẢN `…Du`: chạm trần 20.000 dòng thì cờ `truncated` lên dải cảnh báo — bản cũ
              chỉ `console.warn`, màn vẽ số THIẾU như số đủ. */
@@ -176,27 +174,16 @@ export default function BusinessOverviewPage() {
           fetchRevenueInvoicesDu(supabase, orgId, prev),
           fetchReturnsRowsDu(supabase, orgId, range),
           fetchReturnsRowsDu(supabase, orgId, prev),
-          fetchCogsForRange(supabase, orgId, range),
-          fetchCogsForRange(supabase, orgId, prev),
         ])
-        const retIds = retRes.rows.map((r) => r.id)
-        const prevRetIds = prevRetRes.rows.map((r) => r.id)
-        const [lineList, prevLineList, retLineList, prevRetLineList, retCosts, prevRetCosts] = await Promise.all([
+        const [lineList, prevLineList, retLineList, prevRetLineList] = await Promise.all([
           fetchInvoiceLines(supabase, invRes.rows.map((o) => o.id)),
           fetchInvoiceLines(supabase, prevInvRes.rows.map((o) => o.id)),
-          fetchReturnLines(supabase, retIds),
-          fetchReturnLines(supabase, prevRetIds),
-          fetchReturnCosts(supabase, retIds),
-          fetchReturnCosts(supabase, prevRetIds),
+          fetchReturnLines(supabase, retRes.rows.map((r) => r.id)),
+          fetchReturnLines(supabase, prevRetRes.rows.map((r) => r.id)),
         ])
-        cur = { hd: invRes.rows, tra: retRes.rows, dongHd: lineList, dongTra: retLineList, giaVonTra: retCosts, giaVonXuat: cogsRes.cogs }
-        truoc = {
-          hd: prevInvRes.rows, tra: prevRetRes.rows, dongHd: prevLineList, dongTra: prevRetLineList,
-          giaVonTra: prevRetCosts, giaVonXuat: prevCogsRes.cogs,
-        }
-        tranSoBan =
-          invRes.truncated || prevInvRes.truncated || retRes.truncated || prevRetRes.truncated ||
-          cogsRes.truncated || prevCogsRes.truncated
+        cur = { hd: invRes.rows, tra: retRes.rows, dongHd: lineList, dongTra: retLineList }
+        truoc = { hd: prevInvRes.rows, tra: prevRetRes.rows, dongHd: prevLineList, dongTra: prevRetLineList }
+        tranSoBan = invRes.truncated || prevInvRes.truncated || retRes.truncated || prevRetRes.truncated
       }
       const orderList = cur.hd
       const prevOrderList = truoc.hd
@@ -230,11 +217,10 @@ export default function BusinessOverviewPage() {
       for (const r of retRows.concat(prevRetRows)) {
         nvTra.set(r.id, r.sales_user_id || (r.invoice_id ? nvHoaDon.get(r.invoice_id) : "") || "")
       }
-      /* Giá vốn THUẦN = phiếu xuất − giá vốn hàng trả đã nhập lại kho. */
-      let giaVonTra = 0
-      cur.giaVonTra.forEach((c) => { giaVonTra += c.total })
-      let giaVonTraTruoc = 0
-      truoc.giaVonTra.forEach((c) => { giaVonTraTruoc += c.total })
+      /* Giá vốn THUẦN = giá vốn dòng bán − giá vốn dòng trả, mỗi dòng = SL × giá nhập đúng đơn vị (chủ nhà 10/12/2026: "lấy
+         luôn giá bán - giá nhập"). Kỳ trước cũng theo giá nhập HIỆN TẠI. */
+      const so = soGiaVon(productsRes.rows, giaNhap.bang)
+      const giaVonThuan = (k: SoKy) => giaVonCacDong(k.dongHd, so) - giaVonCacDong(k.dongTra, so)
 
       if (conMoi()) setOrders(orderList)
       if (conMoi()) setPrevOrders(prevOrderList)
@@ -245,12 +231,14 @@ export default function BusinessOverviewPage() {
       if (conMoi()) setReturnLines(cur.dongTra)
       if (conMoi()) setPrevReturnLines(truoc.dongTra)
       if (conMoi()) setReturnUser(nvTra)
-      if (conMoi()) setCogs(cur.giaVonXuat - giaVonTra)
-      if (conMoi()) setPrevCogs(truoc.giaVonXuat - giaVonTraTruoc)
+      if (conMoi()) setCogs(giaVonThuan(cur))
+      if (conMoi()) setPrevCogs(giaVonThuan(truoc))
       if (conMoi()) setCustomers(customersRes.rows)
       if (conMoi()) setProducts(productsRes.rows)
       if (conMoi()) setUsers(usersRes.rows)
-      if (conMoi()) setTruncated(tranSoBan || customersRes.truncated || productsRes.truncated || usersRes.truncated)
+      if (conMoi()) setTruncated(
+        tranSoBan || customersRes.truncated || productsRes.truncated || usersRes.truncated || giaNhap.truncated
+      )
     } catch (e) {
       console.error("[business/overview] tải lỗi:", e)
       if (conMoi()) setLoadError(errorMessage(e, "Không tải được số liệu kinh doanh"))

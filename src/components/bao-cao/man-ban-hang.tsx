@@ -206,7 +206,7 @@ export function ManBanHang() {
         { id: "net", label: "Doanh thu thuần", value: soGon(T.net), info: GIAI_THICH.net, delta: soSanh(T.net, TP?.net, true), spark: theoNgay((l) => (l.loai > 0 ? l.tien : -l.tien)), onClick: () => doiXem("time") },
         { id: "ret", label: "Hàng trả", value: soGon(T.ret), info: GIAI_THICH.ret, delta: soSanh(T.ret, TP?.ret, false), spark: theoNgay((l) => (l.loai < 0 ? l.tien : 0)), onClick: () => doiXem("time") },
         ...(xemGiaVon
-          ? [{ id: "gp", label: "Lãi gộp", value: soGon(T.gp), info: GIAI_THICH.gp, sub: `Biên ${phanTram(T.net ? T.gp / T.net : 0)}${thieuGV.length ? ` · ${thieuGV.length} mã chưa có giá vốn` : ""}`, tone: thieuGV.length ? "warning" : undefined, delta: soSanh(T.gp, TP?.gp, true), spark: theoNgay((l) => l.loai * (l.tien - l.giaVon)), onClick: () => (setBatThem(["gp", "margin"]), doiXem("time")) } satisfies TheKpi]
+          ? [{ id: "gp", label: "Lãi gộp", value: soGon(T.gp), info: GIAI_THICH.gp, sub: `Biên ${phanTram(T.net ? T.gp / T.net : 0)}${thieuGV.length ? ` · ${thieuGV.length} mã chưa có giá nhập` : ""}`, tone: thieuGV.length ? "warning" : undefined, delta: soSanh(T.gp, TP?.gp, true), spark: theoNgay((l) => l.loai * (l.tien - l.giaVon)), onClick: () => (setBatThem(["gp", "margin"]), doiXem("time")) } satisfies TheKpi]
           : []),
         { id: "nInv", label: "Số hoá đơn", value: soDu(T.nInv), info: GIAI_THICH.nInv, delta: soSanh(T.nInv, TP?.nInv, true), onClick: () => daoThem({ l: "Hoá đơn", v: "docs" }) },
         { id: "avg", label: "TB / hoá đơn", value: soGon(T.avg), info: GIAI_THICH.avg, delta: soSanh(T.avg, TP?.avg, true), onClick: () => (setBatThem(["avg"]), doiXem("time")) },
@@ -454,7 +454,7 @@ export function ManBanHang() {
         rong: !cur.some((l) => l.loai > 0),
         thieuGV: thieuGV.length ? (
           <KhoiGap
-            tieuDe={`${thieuGV.length} mã hàng chưa có giá vốn — lãi gộp đang tính giá vốn 0`}
+            tieuDe={`${thieuGV.length} mã hàng chưa có giá nhập — lãi gộp đang tính giá vốn 0`}
             phai={`DT ${soGon(thieuGV.reduce((s, x) => s + x.tien, 0))}`}
             testId="bc-thieu-gia-von"
             dong={thieuGV.map((x) => ({

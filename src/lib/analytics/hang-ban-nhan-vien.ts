@@ -292,10 +292,10 @@ export function congHangBanNhanVien(input: {
  *
  * ⚠ CHỦ NHÀ 25/09/2026 (mig 192): "Rà soát lại toàn bộ doanh số tính bằng
  *   số đi - số trả". Doanh thu = hóa đơn đã ghi sổ − hàng trả trừ trong kỳ
- *   (`fetchReturnsRowsDu`, cùng luật công nợ); giá vốn = giá vốn xuất − giá
- *   vốn hàng trả ĐÃ NHẬP LẠI KHO (`fetchReturnCosts`). Trừ doanh thu mà
- *   không trừ giá vốn là lãi bị hạ oan; trừ giá vốn mà không trừ doanh thu
- *   là lãi phồng.
+ *   (`fetchReturnsRowsDu`, cùng luật công nợ); giá vốn = dòng bán × giá nhập
+ *   − dòng trả × giá nhập (`giaVonTraTheoPhieu`, `gia-von-nhap.ts` — chủ nhà
+ *   10/12/2026). Trừ doanh thu mà không trừ giá vốn là lãi bị hạ oan; trừ
+ *   giá vốn mà không trừ doanh thu là lãi phồng.
  * ===================================================================== */
 
 export interface PhieuTraQuyNv {
@@ -344,7 +344,7 @@ export function nhanVienPhieuTra(
   return out
 }
 
-/** Giá vốn hàng trả đã nhập lại kho của một phiếu (lọc mặt hàng nếu có). */
+/** Giá vốn hàng trả của một phiếu (dòng trả × giá nhập — `giaVonTraTheoPhieu`), lọc mặt hàng nếu có. */
 export function giaVonTraCuaPhieu(
   gv: { total: number; byProduct: ReadonlyMap<string, number> } | undefined,
   matHangQua?: (productId: string) => boolean
@@ -369,9 +369,9 @@ export interface LoiNhuanNhanVien {
   /** DOANH THU THUẦN = hàng đi − hàng trả. */
   revenue: number
   grossCogs: number
-  /** Giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn hàng trả (dòng trả × giá nhập). */
   returnCost: number
-  /** GIÁ VỐN THUẦN = giá vốn xuất − giá vốn hàng trả. */
+  /** GIÁ VỐN THUẦN = giá vốn hàng bán − giá vốn hàng trả. */
   cogs: number
   profit: number
 }
@@ -433,8 +433,9 @@ export interface LoiNhuanNgay {
 
 /**
  * Lãi gộp THUẦN theo ngày. Hóa đơn theo `invoice_date`, hàng trả theo ngày trừ
- * doanh số (`created_at` của `fetchReturnsRowsDu` = `revenue_date`), giá vốn xuất
- * / giá vốn hàng trả theo ngày nơi gọi đã xếp (giờ VN).
+ * doanh số (`created_at` của `fetchReturnsRowsDu` = `revenue_date`), giá vốn hàng
+ * bán (`giaVonXuat` — tên cũ; nay là dòng HĐ × giá nhập theo ngày HĐ,
+ * `giaVonBanTheoNgayHd`) / giá vốn hàng trả theo ngày nơi gọi đã xếp (giờ VN).
  */
 export function congLoiNhuanTheoNgay(input: {
   hoaDon: ReadonlyArray<{ invoice_date: string; total: number | null }>

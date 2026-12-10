@@ -57,11 +57,9 @@ describe("tuMotLuot — cùng THỨ TỰ với cách đọc từng bảng", () =
     const tho = MOT.hd.map((h) => ({ ...h, sales_user_id: h.sales_user_id ?? "" }))
     expect(nhanVienPhieuTra(x.tra, tho).get("tr-1")).toBe("nvB")
   })
-  it("giá vốn xuất cả kỳ = Σ tiền (= fetchCogsForRange.cogs); theo mặt hàng = Σ tiền của mặt hàng", () => {
+  it("KHÔNG mang giá vốn phiếu xuất (`gv` / `gv_tra` còn cho bản app cũ) — giá vốn = giá nhập của dòng (chủ nhà 10/12/2026)", () => {
     const x = tuMotLuot(MOT as never)
-    expect(x.giaVonXuat).toBe(1020000)
-    expect(Array.from(x.giaVonTheoSp)).toEqual([["p1", 870000], ["p2", 150000]])
-    expect(x.giaVonCoSo.get("p1")).toBe(15000)
+    expect(Object.keys(x).sort()).toEqual(["dongHd", "dongTra", "hd", "thieu", "tra", "traThem"])
   })
 })
 
@@ -82,26 +80,31 @@ describe("docSoBanKy — tập dòng của các báo cáo cũ", () => {
 
 const R = "src/app/(dashboard)/reports"
 const A = "src/app/(dashboard)/analytics"
-/** [tệp, mảng đầu của đợt đầu, khoá đo nạp, số lượt hàm một lượt (1 = kỳ này; 2 = kỳ này + kỳ trước)]. */
-const MAN: Array<[string, string, string, 1 | 2]> = [
-  [`${R}/sales/page.tsx`, "const [mot, customersRes, usersRes, suppliersRes, productsRes] = await Promise.all([", "bc-ban-hang", 1],
-  [`${R}/customers/page.tsx`, "const [mot, customersRes, productsRes, receivablesRes] = await Promise.all([", "bc-khach-hang", 1],
-  [`${R}/products/page.tsx`, "const [mot, productsRes, customersRes, suppliersRes] = await Promise.all([", "bc-hang-hoa", 1],
-  [`${R}/finance/page.tsx`, "const [mot, expensesRes, recvRes, payRes, batchesRes, cashRes] =", "bc-tai-chinh", 1],
-  [`${A}/business/overview/page.tsx`, "const [mot, motTruoc, customersRes, productsRes, usersRes] = await Promise.all([", "pt-tong-quan", 2],
-  [`${A}/business/cost-profit/page.tsx`, "const [mot, motTruoc, exp, prevExp] = await Promise.all([", "pt-chi-phi-loi-nhuan", 2],
-  [`${A}/products/overview/page.tsx`, "const [mot, motTruoc, productsRes] = await Promise.all([", "pt-hang-tong-quan", 2],
-  [`${A}/products/categories/page.tsx`, "const [mot, motTruoc, productsRes, suppliersRes] = await Promise.all([", "pt-hang-nhom", 2],
+/**
+ * [tệp, mảng đầu của đợt đầu, khoá đo nạp, số lượt hàm một lượt (1 = kỳ này; 2 = kỳ này + kỳ trước), có lợi nhuận].
+ * Màn có lợi nhuận đọc BẢNG GIÁ NHẬP cùng đợt (giá vốn = giá nhập — chủ nhà 10/12/2026).
+ */
+const MAN: Array<[string, string, string, 1 | 2, boolean]> = [
+  [`${R}/sales/page.tsx`, "const [mot, customersRes, usersRes, suppliersRes, productsRes, giaNhap] = await Promise.all([", "bc-ban-hang", 1, true],
+  [`${R}/customers/page.tsx`, "const [mot, customersRes, productsRes, receivablesRes, giaNhap] = await Promise.all([", "bc-khach-hang", 1, true],
+  [`${R}/products/page.tsx`, "const [mot, productsRes, customersRes, suppliersRes, giaNhap] = await Promise.all([", "bc-hang-hoa", 1, true],
+  [`${R}/finance/page.tsx`, "const [mot, expensesRes, recvRes, payRes, batchesRes, cashRes, hangRes, giaNhap] =", "bc-tai-chinh", 1, true],
+  [`${A}/business/overview/page.tsx`, "const [mot, motTruoc, customersRes, productsRes, usersRes, giaNhap] = await Promise.all([", "pt-tong-quan", 2, true],
+  [`${A}/business/cost-profit/page.tsx`, "const [mot, motTruoc, exp, prevExp, hangRes, giaNhap] = await Promise.all([", "pt-chi-phi-loi-nhuan", 2, true],
+  [`${A}/products/overview/page.tsx`, "const [mot, motTruoc, productsRes] = await Promise.all([", "pt-hang-tong-quan", 2, false],
+  [`${A}/products/categories/page.tsx`, "const [mot, motTruoc, productsRes, suppliersRes] = await Promise.all([", "pt-hang-nhom", 2, false],
 ]
 
 describe("8 báo cáo cũ: một lượt CÙNG ĐỢT với danh mục; sổ chưa có hàm thì đọc từng bảng như cũ", () => {
-  it.each(MAN)("%s", (tep, dauDot, khoa, soLuot) => {
+  it.each(MAN)("%s", (tep, dauDot, khoa, soLuot, loiNhuan) => {
     const s = boChuThich(doc(tep))
     const than = thanLoad(s)
     const i = than.indexOf(dauDot)
     expect(i, "đợt đầu").toBeGreaterThan(-1)
     // Đợt đầu: hàm một lượt (kỳ này [+ kỳ trước]) — không chờ đợt nào trước nó.
-    const dot = than.slice(i, than.indexOf("])", i))
+    // Hết đợt = dấu `])` đứng đầu dòng (đóng `Promise.all`) — `])` giữa dòng (`.in("status", [...])`) chưa phải.
+    const het = than.slice(i).search(/\n\s*\]\)/)
+    const dot = than.slice(i, i + het)
     // Tài chính đọc theo kỳ hiệu lực (`r` = tháng / cả năm).
     expect(dot).toMatch(/docSoBanKy\(supabase, (range|r)\)/)
     if (soLuot === 2) expect(dot).toContain("docSoBanKy(supabase, prev)")
@@ -110,6 +113,9 @@ describe("8 báo cáo cũ: một lượt CÙNG ĐỢT với danh mục; sổ ch�
     for (const f of ["fetchRevenueInvoicesDu(", "fetchReturnsRowsDu(", "fetchReturnsValueDu(", "fetchCogsForRange(", "fetchInvoiceLines("]) {
       expect(dot, f).not.toContain(f)
     }
+    // Giá vốn = giá nhập: bảng giá nhập đi CÙNG ĐỢT (màn có lợi nhuận); không màn nào còn đọc giá vốn phiếu xuất / nhập lại kho.
+    if (loiNhuan) expect(dot).toContain("docGiaNhapBaoCao(supabase)")
+    expect(s).not.toMatch(/fetchCogsForRange\(|fetchReturnCosts\(|giaVonBinhQuanCoSo\(|\.giaVonXuat\b|\.giaVonTheoSp\b|\.giaVonCoSo\b|giaVonMotLuot/)
     // Đường lùi còn nguyên (đọc từng bảng) — sau nhánh một lượt.
     expect(than.slice(i)).toContain("fetchRevenueInvoicesDu(")
     // Đo thời gian nạp thực tế (`[bao-cao-nap]`).
@@ -124,40 +130,44 @@ describe("8 báo cáo cũ: một lượt CÙNG ĐỢT với danh mục; sổ ch�
 })
 
 describe("chỉ tính / chỉ đọc phần đang xem", () => {
-  it("Bán hàng: 5 bảng chỉ tính khi đang xem; tab Lợi nhuận KHÔNG đọc dòng phiếu xuất (giá vốn = dòng HĐ × bình quân của hàm)", () => {
+  it("Bán hàng: 5 bảng chỉ tính khi đang xem; KHÔNG đọc phiếu kho (giá vốn = dòng HĐ / dòng trả × giá nhập)", () => {
     const s = boChuThich(doc(`${R}/sales/page.tsx`))
     for (const v of ["time", "profit", "discount", "returns", "employee"]) expect(s).toContain(`if (variant !== "${v}") return []`)
-    // Chủ nhà 10/12/2026 ("hôm lại rất nhiều, hôm lỗ"): bỏ lượt đọc phiếu xuất theo ngày ghi sổ khi mở tab Lợi nhuận.
+    // Chủ nhà 10/12/2026 ("hôm lại rất nhiều, hôm lỗ" → "lấy luôn giá bán - giá nhập"): không đọc phiếu xuất / phiếu nhập lại kho.
     expect(s).not.toContain("canGiaVonNgay")
-    expect(s).not.toMatch(/vnDateOf\(|giaTriDongKho\(/)
-    // fetchCogsForRange chỉ còn ở đường đọc từng bảng (sổ chưa có hàm một lượt) — đúng một chỗ, trong load.
-    expect(s.match(/fetchCogsForRange\(/g)).toHaveLength(1)
-    expect(thanLoad(s)).toContain("fetchCogsForRange(supabase, orgId, range)")
+    expect(s).not.toMatch(/vnDateOf\(|giaTriDongKho\(|fetchStockEntryLines\(|fetchPostedStockEntries\(|fetchReturnCosts\(|fetchCogsForRange\(/)
     expect(s).toContain(") : loading ? (")
-    // Nhánh một lượt: không đọc thêm bảng nào, giá vốn bình quân lấy của hàm.
+    // Nhánh một lượt: không đọc thêm bảng nào.
     const than = thanLoad(s)
     const nhanh = than.slice(than.indexOf("if (mot) {"), than.indexOf("return\n", than.indexOf("if (mot) {")))
-    expect(nhanh).toContain("setStockLines([])")
-    expect(nhanh).toContain("setGiaVonMotLuot(mot.giaVonCoSo)")
+    expect(nhanh).toContain("setLines(mot.dongHd)")
+    expect(nhanh).toContain("setReturnLines(mot.dongTra)")
     expect(nhanh).not.toMatch(/fetch\w+\(/)
+    // Giá vốn từ danh mục kèm bảng giá nhập — tab Lợi nhuận theo ngày HĐ, tab Nhân viên theo hoá đơn.
+    expect(s).toContain("const soGv = useMemo(() => soGiaVon(productMap, bangGiaNhap), [productMap, bangGiaNhap])")
+    expect(s).toContain("giaVonBanTheoNgayHd({ hoaDon: filteredInvoices, dongTheoHd, so: soGv, matHangQua: supplierPasses })")
+    expect(s).toContain("const giaVonHoaDon = (invoiceId: string) => giaVonCacDong(lineByInvoice.get(invoiceId), soGv)")
   })
 
-  it("Khách hàng: 4 bảng chỉ tính khi đang xem; giá vốn bình quân lấy bản máy chủ gộp sẵn", () => {
+  it("Khách hàng: 4 bảng chỉ tính khi đang xem; giá vốn = dòng HĐ / dòng trả × giá nhập", () => {
     const s = boChuThich(doc(`${R}/customers/page.tsx`))
     for (const v of ["sales", "profit", "receivables", "products"]) expect(s).toContain(`if (variant !== "${v}") return []`)
-    expect(s).toContain("const avgCost = giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines)")
+    expect(s).toContain("e.cogs += giaVonCacDong(linesByInvoice.get(o.id), soGv)")
+    expect(s).toContain("const giaVonTra = giaVonTraTheoPhieu(returnLines, soGv)")
+    expect(s).not.toMatch(/fetchStockEntryLines\(|fetchPostedStockEntries\(|fetchReturnCosts\(|avgCost/)
   })
 
-  it("Hàng hoá: phần KHO (lô tồn · phiếu kho + biến động) đọc khi mở tab kho; giá vốn theo mặt hàng của hàm máy chủ", () => {
+  it("Hàng hoá: phần KHO (lô tồn · phiếu kho + biến động) đọc khi mở tab kho; giá vốn = dòng × giá nhập (không đọc kho)", () => {
     const s = boChuThich(doc(`${R}/products/page.tsx`))
     for (const v of ["sales", "profit", "stock_value"]) expect(s).toContain(`if (variant !== "${v}") return []`)
     expect(s).toContain("const canLo = !loading && !loadError && !loDaNap && xemKho")
     expect(s).toContain("const canXnt = !loading && !loadError && !xntDaNap && xemXnt")
     expect(s).toContain(") : loading || (xemKho && !loDaNap) || (xemXnt && !xntDaNap) ? (")
-    expect(s).toContain("if (giaVonTheoSpMotLuot) return giaVonTheoSpMotLuot")
+    expect(s).toContain("e.cogs += giaVonDong(l, soGv.get(l.product_id))")
+    expect(s).toContain("e.cogs -= giaVonDong(l, soGv.get(l.product_id))")
+    expect(s).not.toMatch(/giaVonTheoSp|locPhieuXuatBan|giaTriDongKho\(|fetchReturnCosts\(/)
     const than = thanLoad(s)
     const nhanh = than.slice(than.indexOf("if (mot) {"), than.indexOf("return\n", than.indexOf("if (mot) {")))
-    expect(nhanh).toContain("setGiaVonTheoSpMotLuot(mot.giaVonTheoSp)")
     expect(nhanh).toContain("setLoDaNap(false)")
     expect(nhanh).toContain("setXntDaNap(false)")
     expect(nhanh).not.toMatch(/fetch\w+\(|docLoTon\(|napBienDong\(/)

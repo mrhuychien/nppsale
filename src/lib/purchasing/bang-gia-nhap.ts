@@ -35,6 +35,12 @@ const so = (v: unknown) => {
   return Number.isFinite(n) ? n : 0
 }
 
+/**
+ * Làm tròn tới đồng như `round(numeric)` của Postgres (hàm `_gia_nhap_don_vi`, mig 266): khử sai số nhị phân trước — giá có số
+ * lẻ thập phân (1,005 × 100 = 100,49999999999999 trong JS, đúng ra 100,5) lệch 1đ ở mép .5 nếu tròn thẳng.
+ */
+export const tronDong = (x: number) => Math.round(Number(x.toPrecision(15)))
+
 /** Hệ số quy đổi của đơn vị (đơn vị cơ sở = 1; đơn vị lạ = 1). */
 export function heSo(p: Pick<HangCoGiaNhap, "base_unit" | "units">, unit: string): number {
   if (unit === p.base_unit) return 1
@@ -48,18 +54,24 @@ export function heSo(p: Pick<HangCoGiaNhap, "base_unit" | "units">, unit: string
  *   2. Có giá đơn vị cơ sở → × hệ số.
  *   3. Có giá đơn vị khác → quy về đơn vị cơ sở rồi × hệ số.
  *   4. Chưa có trong bảng → giá vốn mặc định của mặt hàng (`cost_price`, mỗi đơn vị cơ sở) × hệ số; không có → 0.
+ * `heSoDong` (> 0) = hệ số CHỤP trên dòng chứng từ (dòng hoá đơn) — thay hệ số danh mục ở bước 2–4, như `heSoQuyDoi` của báo
+ * cáo (danh mục đổi hệ số sau này, dòng đã ghi sổ thì không). Không có → tra danh mục.
+ * ⚠ Mọi bước tròn qua `tronDong`, không `Math.round` thẳng: hàm máy chủ `_gia_nhap_don_vi` (mig 266) tính số thập phân đúng,
+ *   còn JS lệch nhị phân ở mép .5 (7 / 10 × 45 = 31,499999999999996 → 31, đúng ra 31,5 → 32). Bước 3 viết NHÂN TRƯỚC rồi chia
+ *   (giá × hệ số dòng / hệ số đơn vị kia) cho cùng thứ tự với hàm máy chủ — ở máy chủ thứ tự này mới đúng (1 / 3 × 1,5 ra
+ *   0,4999… → 0); ở đây `tronDong` đã khử sai số cho cả hai thứ tự.
  */
-export function giaNhapDonVi(p: HangCoGiaNhap, unit: string): number {
+export function giaNhapDonVi(p: HangCoGiaNhap, unit: string, heSoDong?: number | string | null): number {
   const ds = (p.gia_nhap ?? []).filter((g) => so(g.price) > 0)
   const dung = ds.find((g) => g.unit_name === unit)
-  if (dung) return Math.round(so(dung.price))
-  const h = heSo(p, unit)
+  if (dung) return tronDong(so(dung.price))
+  const h = so(heSoDong) > 0 ? so(heSoDong) : heSo(p, unit)
   const coSo = ds.find((g) => g.unit_name === p.base_unit)
-  if (coSo) return Math.round(so(coSo.price) * h)
+  if (coSo) return tronDong(so(coSo.price) * h)
   const khac = ds.find((g) => (p.units ?? []).some((u) => u.unit_name === g.unit_name && so(u.conversion) > 0))
-  if (khac) return Math.round((so(khac.price) / heSo(p, khac.unit_name)) * h)
+  if (khac) return tronDong((so(khac.price) * h) / heSo(p, khac.unit_name))
   const c = so(p.cost_price)
-  return c > 0 ? Math.round(c * h) : 0
+  return c > 0 ? tronDong(c * h) : 0
 }
 
 export type BangGiaNhap = ReadonlyMap<string, GiaNhap[]>

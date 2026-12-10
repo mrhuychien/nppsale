@@ -61,7 +61,7 @@ describe("phanTienQuaLoc — phần tiền chứng từ của các dòng qua l�
       { id: "l3", invoice_id: "hd1", product_id: A, unit_name: "hộp", conversion_factor: 1, quantity: 1, unit_price: 166_674, line_total: 166_674 },
     ] as InvoiceLineRow[]
     const { dong: tong } = dungDongBan({
-      hoaDon: [hd], dongHd: dong, tra: [], dongTra: [], giaVonCoSo: new Map(), giaVonTra: new Map(), nvTra: new Map(),
+      hoaDon: [hd], dongHd: dong, tra: [], dongTra: [], nvTra: new Map(),
       dm: danhMucRong(),
     })
     const tienA = tong.filter((d) => d.sp === A).reduce((s, d) => s + d.tien, 0)
@@ -87,7 +87,8 @@ describe("màn /reports/employees — bộ lọc NCC và tiền theo hàng đư�
     expect(code).toContain('<FilterField label="Nhà cung cấp (chọn nhiều)">')
     expect(code).toContain("options={catalogs.suppliers}")
     expect(code).toContain('supplierFilter.includes(p.primary_supplier_id || "")')
-    expect(code).toContain("sell_price, primary_supplier_id, ${COT_SP_QUY_DOI}")
+    // "Giá vốn" mặc định (`cost_price`) chỉ đọc khi màn có tab Lợi nhuận — Hàng bán theo nhân viên không đọc giá vốn.
+    expect(code).toContain('sell_price, primary_supplier_id, ${chiHangBan ? "" : "cost_price, "}${COT_SP_QUY_DOI}')
     expect(code).not.toMatch(/brandFilter|Thương hiệu|catalogs\.brands|\bbrand\b/)
   })
 

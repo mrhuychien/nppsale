@@ -70,8 +70,6 @@ describe("Báo cáo tổng hợp › Theo nhân viên dùng cùng luật", () =>
       dongHd: [{ id: "l1", invoice_id: "hd1", ...HD80 }] as never,
       tra: [{ id: "r1", status: "completed", customer_id: "k", credit_note_amount: 486, created_at: "2026-09-30", sales_user_id: "nv", invoice_id: "hd1" }] as never,
       dongTra: [{ return_id: "r1", product_id: "p", unit_name: "lon", quantity: 5, unit_price: 90, line_total: 486 }],
-      giaVonCoSo: new Map(),
-      giaVonTra: new Map(),
       nvTra: new Map([["r1", "nv"]]),
       dm,
     })

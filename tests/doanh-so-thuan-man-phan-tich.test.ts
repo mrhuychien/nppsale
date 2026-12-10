@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs"
  * ⚠ CHỦ NHÀ 25/09/2026 (mig 192): "Rà soát lại toàn bộ doanh số tính bằng số đi - số trả".
  *   Mọi con số doanh thu / doanh số ở các màn dưới đây là số THUẦN = hóa đơn đã ghi sổ
  *   − hàng trả trừ trong kỳ (`fetchReturnsRows(Du)` / `fetchReturnLines`, cùng luật công
- *   nợ). Màn lợi nhuận: doanh thu thuần VÀ giá vốn thuần (giá vốn − giá vốn hàng trả
- *   đã nhập lại kho, `fetchReturnCosts`). Trừ một vế mà quên vế kia là lãi lệch.
+ *   nợ). Màn lợi nhuận: doanh thu thuần VÀ giá vốn thuần (giá vốn dòng bán − giá vốn dòng
+ *   trả, mỗi dòng = SL × giá nhập đúng đơn vị — chủ nhà 10/12/2026: "lấy luôn giá bán - giá
+ *   nhập", `gia-von-nhap.ts`). Trừ một vế mà quên vế kia là lãi lệch.
  *
  *   Trước đợt này: Lợi nhuận theo khách / theo mặt hàng, Top nhóm / hàng / kênh / NV,
  *   Doanh thu / Khách, phân loại khách / hàng đều cộng hóa đơn TRẦN (số đi).
@@ -28,15 +29,16 @@ describe("reports/customers — Lợi nhuận theo khách: doanh thu thuần, gi
   const S = read("reports/customers/page.tsx")
   const P = khoi(S, "profitRows")
 
-  it("nạp giá vốn hàng trả theo phiếu trong kỳ", () => {
-    expect(S).toMatch(/fetchReturnCosts\(supabase, returnIds\)/)
-    expect(S).toContain("setReturnCosts(retCosts)")
+  it("giá vốn hàng trả theo phiếu = dòng trả × giá nhập (không đọc phiếu nhập lại kho)", () => {
+    expect(S).not.toMatch(/fetchReturnCosts\(/)
+    expect(P).toContain("const giaVonTra = giaVonTraTheoPhieu(returnLines, soGv)")
+    expect(P).toContain("e.cogs += giaVonCacDong(linesByInvoice.get(o.id), soGv)")
   })
 
   it("trừ tiền trả và giá vốn hàng trả của đúng khách", () => {
     expect(P).toMatch(/for \(const r of returns\)/)
     expect(P).toContain("e.returnValue += Number(r.credit_note_amount || 0)")
-    expect(P).toContain("e.returnCost += returnCosts.get(r.id)?.total || 0")
+    expect(P).toContain("e.returnCost += giaVonTra.get(r.id)?.total || 0")
     expect(P).toContain("const netRevenue = r.revenue - r.returnValue")
     expect(P).toContain("const cogs = r.cogs - r.returnCost")
     expect(P).toContain("const profit = netRevenue - cogs")
@@ -60,14 +62,14 @@ describe("reports/products — Lợi nhuận theo mặt hàng", () => {
   const S = read("reports/products/page.tsx")
   const P = khoi(S, "profitRows")
 
-  it("gộp giá vốn hàng trả theo mặt hàng", () => {
-    expect(S).toMatch(/fetchReturnCosts\(supabase, returnIds\)/)
-    expect(S).toMatch(/c\.byProduct\.forEach/)
+  it("giá vốn theo mặt hàng = dòng bán / dòng trả × giá nhập (không đọc phiếu xuất / phiếu nhập lại kho)", () => {
+    expect(S).not.toMatch(/fetchReturnCosts\(|fetchCogsForRange\(|locPhieuXuatBan|giaTriDongKho\(/)
+    expect(P).toMatch(/for \(const l of lines\)[\s\S]*?e\.cogs \+= giaVonDong\(l, soGv\.get\(l\.product_id\)\)/)
   })
 
   it("doanh thu − dòng trả, giá vốn − giá vốn hàng trả", () => {
     expect(P).toMatch(/for \(const l of returnLines\)[\s\S]*?e\.revenue -= Number\(l\.line_total \|\| 0\)/)
-    expect(P).toMatch(/returnCostByProduct\.forEach[\s\S]*?e\.cogs -= cost/)
+    expect(P).toMatch(/for \(const l of returnLines\)[\s\S]*?e\.cogs -= giaVonDong\(l, soGv\.get\(l\.product_id\)\)/)
     expect(P).toContain("const profit = r.revenue - r.cogs")
   })
 })
@@ -79,13 +81,13 @@ describe("analytics/business/overview — các bảng Top là số thuần", () 
     expect(S).not.toMatch(/\bfetchReturnsValue\(/)
     expect(S).toContain("fetchReturnsRowsDu(supabase, orgId, range)")
     expect(S).toContain("fetchReturnsRowsDu(supabase, orgId, prev)")
-    expect(S).toContain("fetchReturnLines(supabase, retIds)")
-    expect(S).toContain("fetchReturnLines(supabase, prevRetIds)")
-    // Hai đường đọc (một lượt / từng bảng) ra cùng một bộ số mỗi kỳ (`SoKy`); giá vốn thuần = giá vốn xuất − giá vốn trả.
-    expect(S).toContain("giaVonTra: retCosts, giaVonXuat: cogsRes.cogs")
-    expect(S).toContain("giaVonTra: prevRetCosts, giaVonXuat: prevCogsRes.cogs")
-    expect(S).toContain("setCogs(cur.giaVonXuat - giaVonTra)")
-    expect(S).toContain("setPrevCogs(truoc.giaVonXuat - giaVonTraTruoc)")
+    expect(S).toContain("fetchReturnLines(supabase, retRes.rows.map((r) => r.id))")
+    expect(S).toContain("fetchReturnLines(supabase, prevRetRes.rows.map((r) => r.id))")
+    // Hai đường đọc (một lượt / từng bảng) ra cùng một bộ số mỗi kỳ (`SoKy`); giá vốn thuần = dòng bán − dòng trả × giá nhập.
+    expect(S).toContain("const giaVonThuan = (k: SoKy) => giaVonCacDong(k.dongHd, so) - giaVonCacDong(k.dongTra, so)")
+    expect(S).toContain("setCogs(giaVonThuan(cur))")
+    expect(S).toContain("setPrevCogs(giaVonThuan(truoc))")
+    expect(S).not.toMatch(/fetchReturnCosts\(|fetchCogsForRange\(/)
   })
 
   it.each([
@@ -114,10 +116,15 @@ describe("analytics/business/overview — các bảng Top là số thuần", () 
 
 describe("analytics/business/cost-profit — giá vốn thuần", () => {
   const S = read("analytics/business/cost-profit/page.tsx")
-  it("giá vốn trừ giá vốn hàng trả đã nhập kho, cả hai kỳ", () => {
-    expect(S).toContain("fetchReturnCosts(supabase, retRows.map((r) => r.id))")
-    expect(S).toContain("setCogs(cogsRes.cogs - tongGiaVonTra(retCosts))")
-    expect(S).toContain("setPrevCogs(prevCogsRes.cogs - tongGiaVonTra(prevRetCosts))")
+  it("giá vốn = dòng bán − dòng trả, mỗi dòng × giá nhập, cả hai kỳ (cả hai đường đọc)", () => {
+    expect(S).not.toMatch(/fetchReturnCosts\(|fetchCogsForRange\(/)
+    expect(S).toContain("gv: giaVonCacDong(k.dongHd, so) - giaVonCacDong(k.dongTra, so)")
+    expect(S).toContain("nay = tinhKy(mot)")
+    expect(S).toContain("truoc = tinhKy(motTruoc)")
+    expect(S).toContain("nay = tinhKy({ hd: invRes.rows, tra: retRes.rows, dongHd, dongTra })")
+    expect(S).toContain("truoc = tinhKy({ hd: prevInvRes.rows, tra: prevRetRes.rows, dongHd: prevDongHd, dongTra: prevDongTra })")
+    expect(S).toContain("if (conMoi()) setCogs(nay.gv)")
+    expect(S).toContain("if (conMoi()) setPrevCogs(truoc.gv)")
     expect(S).toContain("const netRevenue = revenue - returnsValue")
     expect(S).toContain("const grossProfit = netRevenue - cogs")
   })

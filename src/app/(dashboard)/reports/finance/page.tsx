@@ -21,13 +21,15 @@ import {
 import {
   fetchRevenueInvoicesDu,
   fetchInvoiceLines,
+  fetchOrgRows,
+  fetchReturnLines,
   giamGiaHoaDon,
   type InvoiceLineRow,
+  type ReturnLineRow,
   type RevenueInvoiceRow,
   fetchReturnsValueDu,
-  fetchCogsForRange,
-  fetchReturnCosts,
 } from "@/lib/analytics/sales"
+import { docGiaNhapBaoCao, giaVonCacDong, soGiaVon, type HangGiaVon } from "@/lib/analytics/gia-von-nhap"
 import { docSoBanKy } from "@/lib/bao-cao/nap-ban-hang"
 import { baoNapSauKhiVe } from "@/lib/pos/bao-nap"
 import { formatCurrency } from "@/lib/utils"
@@ -119,10 +121,10 @@ export default function FinanceReportPage() {
       setLoadError(null)
       const r = effectiveRange
       const orgId = user.org_id
-      /* ⚠ MỘT LƯỢT (chủ nhà 03/11/2026: "chuyển nốt các báo cáo cũ đi em"): hoá đơn + dòng, phiếu trả, giá vốn xuất, giá vốn
-         hàng trả của kỳ qua `bao_cao_so_ban` CÙNG ĐỢT với chi phí và bốn số tổng — cách cũ hai đợt nối đuôi (~80 câu: lô
-         dòng HĐ, lô dòng phiếu xuất, lô soát HĐ huỷ). Sổ chưa có hàm (`null`) → đọc từng bảng như cũ, bên dưới. */
-      const [mot, expensesRes, recvRes, payRes, batchesRes, cashRes] =
+      /* ⚠ MỘT LƯỢT (chủ nhà 03/11/2026: "chuyển nốt các báo cáo cũ đi em"): hoá đơn + dòng, phiếu trả + dòng trả của kỳ qua
+         `bao_cao_so_ban` CÙNG ĐỢT với chi phí, bốn số tổng, mặt hàng + bảng giá nhập (giá vốn = SL × giá nhập của dòng — chủ
+         nhà 10/12/2026). Sổ chưa có hàm (`null`) → đọc từng bảng như cũ, bên dưới. */
+      const [mot, expensesRes, recvRes, payRes, batchesRes, cashRes, hangRes, giaNhap] =
         await Promise.all([
           docSoBanKy(supabase, r),
           docDuHoacNem<ExpRowRaw>(
@@ -146,6 +148,10 @@ export default function FinanceReportPage() {
           supabase.rpc("payables_summary", { p_since: `${r.from}T00:00:00` }).maybeSingle(),
           supabase.rpc("stock_value_summary").maybeSingle(),
           supabase.rpc("cash_received_total", { p_from: r.from, p_to: r.to }),
+          fetchOrgRows<{ id: string } & HangGiaVon>(
+            supabase, "products", orgId, "id, base_unit, cost_price, units:product_units(unit_name, conversion)", "đọc mặt hàng"
+          ),
+          docGiaNhapBaoCao(supabase),
         ])
       const rpcErr = ([recvRes, payRes, batchesRes, cashRes] as Array<{ error?: { message?: string } | null }>)
         .find((x) => x?.error)?.error
@@ -153,43 +159,40 @@ export default function FinanceReportPage() {
       /* Hóa đơn không có cột giảm giá: giảm = Σ dòng − subtotal (mig 183).
          ⚠ `total` ĐÃ trừ giảm giá, nên dòng (1) phải là total + giảm — lấy
          total rồi trừ giảm lần nữa là trừ HAI lần. */
-      /* ⚠ GIÁ VỐN (4) = giá vốn xuất − giá vốn hàng trả ĐÃ NHẬP LẠI KHO (CLAUDE.md: "Lãi gộp = doanh thu
-         thuần − (giá vốn − giá vốn hàng trả đã nhập kho)"). Doanh thu thuần đã trừ hàng trả (2.2); bản cũ
-         không trừ giá vốn của chính số hàng ấy → lợi nhuận gộp thấp oan, lệch /reports/finance/pnl. */
+      /* ⚠ GIÁ VỐN (4) = giá vốn hàng bán − giá vốn hàng trả (CLAUDE.md: "Lãi gộp = doanh thu thuần − (giá vốn bán − giá vốn
+         trả)"); mỗi dòng = SL × giá nhập của đúng đơn vị dòng (chủ nhà 10/12/2026: "Lợi nhuận ko cần phức tạp vậy, lấy luôn giá
+         bán - giá nhập") — như `finance_pnl` (mig 266, /reports/finance/pnl). Doanh thu thuần đã trừ hàng trả (2.2); không trừ
+         giá vốn của chính số hàng ấy là lợi nhuận gộp thấp oan. */
       let invoiceList: RevenueInvoiceRow[]
       let dong: InvoiceLineRow[]
+      let dongTra: ReturnLineRow[]
       let retVal: number
-      let giaVonXuat: number
-      let giaVonTra: Map<string, { total: number }>
       let tranSoBan: boolean
       if (mot) {
         invoiceList = mot.hd
         dong = mot.dongHd
+        dongTra = mot.dongTra
         // Như fetchReturnsValueDu: Σ |tiền ghi có| của phiếu trả theo ngày trừ doanh số.
         retVal = mot.tra.reduce((s, t) => s + Math.abs(Number(t.credit_note_amount || 0)), 0)
-        giaVonXuat = mot.giaVonXuat
-        giaVonTra = mot.giaVonTra
         tranSoBan = false
       } else {
-        const [invoiceRes, retRes, cogsRes] = await Promise.all([
+        const [invoiceRes, retRes] = await Promise.all([
           // Doanh thu = hóa đơn ĐÃ GHI SỔ theo ngày hóa đơn (chủ nhà 24/09/2026).
           fetchRevenueInvoicesDu(supabase, orgId, r),
           fetchReturnsValueDu(supabase, orgId, r),
-          fetchCogsForRange(supabase, orgId, r),
         ])
-        const [dongCu, giaVonTraCu] = await Promise.all([
+        const [dongCu, dongTraCu] = await Promise.all([
           fetchInvoiceLines(supabase, invoiceRes.rows.map((o) => o.id)),
-          fetchReturnCosts(supabase, retRes.ids),
+          fetchReturnLines(supabase, retRes.ids),
         ])
         invoiceList = invoiceRes.rows
         dong = dongCu
+        dongTra = dongTraCu
         retVal = retRes.total
-        giaVonXuat = cogsRes.cogs
-        giaVonTra = giaVonTraCu
-        tranSoBan = invoiceRes.truncated || retRes.truncated || cogsRes.truncated
+        tranSoBan = invoiceRes.truncated || retRes.truncated
       }
       soHd = invoiceList.length
-      if (conMoi()) setTruncated(tranSoBan || expensesRes.truncated)
+      if (conMoi()) setTruncated(tranSoBan || expensesRes.truncated || hangRes.truncated || giaNhap.truncated)
       const dongTheoHd = new Map<string, InvoiceLineRow[]>()
       for (const l of dong) {
         const a = dongTheoHd.get(l.invoice_id) || []
@@ -207,9 +210,8 @@ export default function FinanceReportPage() {
       if (conMoi()) setRevenue(totalRevenue)
       if (conMoi()) setDiscount(totalDiscount)
       if (conMoi()) setReturnsValue(retVal)
-      let tongGiaVonTra = 0
-      giaVonTra.forEach((c) => { tongGiaVonTra += c.total })
-      if (conMoi()) setCogs(giaVonXuat - tongGiaVonTra)
+      const so = soGiaVon(hangRes.rows, giaNhap.bang)
+      if (conMoi()) setCogs(giaVonCacDong(dong, so) - giaVonCacDong(dongTra, so))
 
       const exps = expensesRes.rows.map((e) => ({
         amount: Number(e.amount || 0),
@@ -280,7 +282,7 @@ export default function FinanceReportPage() {
       out.push(["  Giá trị hàng bán bị trả lại (2.2)", returnsValue])
       out.push(["Giảm trừ Doanh thu (2)", totalDeduction])
       out.push(["Doanh thu thuần (3=1-2)", netRevenue])
-      out.push(["Giá vốn hàng bán (4) — đã trừ giá vốn hàng trả nhập kho", cogs])
+      out.push(["Giá vốn hàng bán (4) — theo giá nhập, đã trừ giá vốn hàng trả", cogs])
       out.push(["Lợi nhuận gộp (5=3-4)", grossProfit])
       for (const c of expensesByCategory) {
         out.push([`  ${c.name} [${BUCKET_LABEL[c.bucket] || c.bucket}]`, c.amount])
@@ -478,7 +480,7 @@ function IncomeStatement(p: IncomeProps) {
         <Row label="Chiết khấu hóa đơn (2.1)" value={p.discount} level={1} sub accent="primary" />
         <Row label="Giá trị hàng bán bị trả lại (2.2)" value={p.returnsValue} level={1} sub accent="primary" />
         <Row label="Doanh thu thuần (3 = 1-2)" value={p.netRevenue} bold accent="primary" />
-        <Row label="Giá vốn hàng bán (4) — đã trừ giá vốn hàng trả nhập kho" value={p.cogs} bold />
+        <Row label="Giá vốn hàng bán (4) — theo giá nhập, đã trừ giá vốn hàng trả" value={p.cogs} bold />
         <Row
           label="Lợi nhuận gộp về bán hàng (5 = 3-4)"
           value={p.grossProfit}

@@ -11,6 +11,8 @@ import { dangNhap, FAKE } from "./helpers"
  *   HD-LC-X (30/09) ĐÃ HUỶ, phiếu xuất A 5 × 50.000 (hàng đã hoàn kho) — không phải giá vốn.
  *   HD-LC-2 (30/09, khách mẫu): B 10 hộp, phiếu xuất 10 × 100.000 — giá vốn của khách KHÁC.
  *   Trả: TR-LC-B1 (B, 110.000 gồm VAT), TR-LC-A1 (A, 110.000) — cùng 30/09.
+ *   Giá vốn = SL × GIÁ NHẬP (chủ nhà 10/12/2026: "lấy luôn giá bán - giá nhập"): A bảng giá nhập 50.000 / hộp (ô Giá vốn
+ *     90.000 — bảng giá nhập đứng trước), B ô Giá vốn 30.000. Giá phiếu xuất (B của HD-LC-2: 100.000) không còn là giá vốn.
  *   Kho A: nhập 28/09 +30, xuất 30/09 −8 −5 (HĐ huỷ) +5 hoàn kho, xuất 02/10 −3; tồn hiện tại 20
  *     → tồn cuối 30/09 = 23, tồn đầu 28/09 = 1 (bản cũ: cuối 20 = tồn hiện tại, đầu 0).
  *   ĐH-LC-1 (30/09, nhóm "Nhóm Lọc Cũ"): A 8 (800.000) + B 2 (200.000), tổng 990.000.
@@ -57,9 +59,10 @@ test.beforeAll(async () => {
     { id: NCC_B, org_id: ORG, code: "LCB", name: "NCC Lọc Cũ B", status: "active", is_active: true },
   ])
   await them("products", [
-    { id: SP_A, org_id: ORG, sku: "LCA", name: "Hàng lọc cũ A", brand: "Hiệu Lọc A", base_unit: "hộp", sell_price: 100000, status: "active", primary_supplier_id: NCC_A, units: [], price_lists: [] },
-    { id: SP_B, org_id: ORG, sku: "LCB", name: "Hàng lọc cũ B", brand: "Hiệu Lọc B", base_unit: "hộp", sell_price: 100000, status: "active", primary_supplier_id: NCC_B, units: [], price_lists: [] },
+    { id: SP_A, org_id: ORG, sku: "LCA", name: "Hàng lọc cũ A", brand: "Hiệu Lọc A", base_unit: "hộp", sell_price: 100000, cost_price: 90000, status: "active", primary_supplier_id: NCC_A, units: [], price_lists: [] },
+    { id: SP_B, org_id: ORG, sku: "LCB", name: "Hàng lọc cũ B", brand: "Hiệu Lọc B", base_unit: "hộp", sell_price: 100000, cost_price: 30000, status: "active", primary_supplier_id: NCC_B, units: [], price_lists: [] },
   ])
+  await them("purchase_price_lists", [{ id: "gn-lc-a", org_id: ORG, product_id: SP_A, unit_name: "hộp", price: 50000 }])
   await them("customer_groups", [{ id: NHOM, org_id: ORG, name: "Nhóm Lọc Cũ" }])
   await them("customers", [{ id: KH, org_id: ORG, store_name: "Khách Lọc Cũ", group_id: NHOM, channel: null, payment_terms: "COD", credit_limit: 0, status: "active" }])
   await them("sales_invoices", [
@@ -123,6 +126,7 @@ test.afterAll(async () => {
   for (const id of IDS.hd) await xoa("sales_invoices", "id", id)
   await xoa("customers", "id", KH)
   await xoa("customer_groups", "id", NHOM)
+  await xoa("purchase_price_lists", "id", "gn-lc-a")
   for (const id of [SP_A, SP_B]) await xoa("products", "id", id)
   for (const id of [NCC_A, NCC_B]) await xoa("suppliers", "id", id)
 })
@@ -161,10 +165,12 @@ test("Bán hàng (cũ) lọc NCC: tiền là phần của hàng NCC ấy ở m�
   await chonTab(page, "Giảm giá HĐ")
   await expect(dongCo(page, "HD-LC-1")).toContainText("80.000")
   await expect(dongCo(page, "HD-LC-1")).not.toContainText("100.000")
-  // Lợi nhuận: giá vốn của hàng A đã lọc (8 × 50.000), không phải mọi phiếu xuất cả sổ → lãi 282.000.
+  // Lợi nhuận: giá vốn của hàng A đã lọc = 8 × 50.000 bán − 1 × 50.000 trả = 350.000 → lãi 682.000 − 350.000 = 332.000.
+  // (Phiếu xuất cả sổ: 282.000 kèm giá vốn 400.000 — luật cũ.)
   await chonTab(page, "Lợi nhuận")
-  await expect(dongCo(page, "30/09/2026")).toContainText("400.000")
-  await expect(dongCo(page, "30/09/2026")).toContainText("282.000")
+  await expect(dongCo(page, "30/09/2026")).toContainText("350.000")
+  await expect(dongCo(page, "30/09/2026")).toContainText("332.000")
+  await expect(dongCo(page, "30/09/2026")).not.toContainText("282.000")
 })
 
 test("Đặt hàng: tab Giao dịch qua lọc Hàng hoá (tiền phần của hàng) và Bảng giá / Nhóm khách", async ({ page }) => {
@@ -185,13 +191,16 @@ test("Đặt hàng: tab Giao dịch qua lọc Hàng hoá (tiền phần của h�
   await expect(page.getByText(/SL phiếu: 1\b/)).toBeVisible()
 })
 
-test("Hàng hoá: giá vốn không gồm phiếu xuất của HĐ đã huỷ; Xuất nhập tồn có tồn đầu / tồn cuối theo kỳ", async ({ page }) => {
+test("Hàng hoá: giá vốn = SL × giá nhập, không gồm HĐ đã huỷ; Xuất nhập tồn có tồn đầu / tồn cuối theo kỳ", async ({ page }) => {
   await dangNhap(page)
   await page.goto("/reports/products")
   await chonTab(page, "Lợi nhuận")
   const a = dongCo(page, "Hàng lọc cũ A")
-  await expect(a).toContainText("400.000")
-  await expect(a).not.toContainText("650.000")
+  // Thuần 800.000 − 110.000 = 690.000; giá vốn 8 × 50.000 − 1 × 50.000 = 350.000 (gồm HĐ huỷ: 600.000) → lãi 340.000.
+  await expect(a).toContainText("690.000")
+  await expect(a).toContainText("350.000")
+  await expect(a).toContainText("340.000")
+  await expect(a).not.toContainText("600.000")
   await chonTab(page, "Xuất nhập tồn")
   const x = dongCo(page, "Hàng lọc cũ A")
   // Tuần 28–30/09: đầu 1, cuối 23 (tồn hiện tại 20 + 3 xuất ngày 02/10).
@@ -206,8 +215,9 @@ test("Cuối ngày (cũ): lọc khách → LN gộp trừ giá vốn của đún
   await page.getByRole("button", { name: "Theo mã, tên, số điện thoại" }).click()
   await page.getByRole("button", { name: /Khách Lọc Cũ/ }).first().click()
   await bamRaNgoai(page)
-  // Thuần 990.000 − 220.000 = 770.000; giá vốn HD-LC-1 = 8 × 50.000 + 2 × 30.000 = 460.000 → LN gộp 310.000.
+  // Thuần 990.000 − 220.000 = 770.000; giá vốn HD-LC-1 = 8 × 50.000 + 2 × 30.000 = 460.000, trừ hàng trả A 1 × 50.000 +
+  // B 1 × 30.000 = 80.000 → 380.000 → LN gộp 390.000.
   const ln = page.locator("div", { has: page.getByText("LN gộp", { exact: true }) }).last()
-  await expect(ln).toContainText("310.000")
+  await expect(ln).toContainText("390.000")
   await expect(page.getByText("toàn NPP — không theo bộ lọc")).toBeVisible()
 })

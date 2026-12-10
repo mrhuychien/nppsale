@@ -32,43 +32,45 @@ Chủ nhà chốt 24/09/2026: *"làm tiếp phần doanh thu tính theo hoá đ�
 - **Doanh số THUẦN = hàng đi − hàng trả** (chủ nhà 25/09/2026, mig 192: *"Rà soát lại toàn bộ doanh số
   tính bằng số đi - số trả"*). Hàng trả trừ theo `returns.revenue_date` — **một luật khớp công nợ**:
   phiếu tự sinh theo HĐ trừ vào ngày HĐ (kể cả khi còn Chờ xử lý), phiếu tự lập trừ vào ngày hoàn thành;
-  số tiền `credit_note_amount` (hàng đổi không tính). Dùng `fetchReturnsRowsDu` / `fetchReturnLines` /
-  `fetchReturnCosts` (`src/lib/analytics/sales.ts`), `traTheoHoaDon` / `traCuaKhach`
-  (`src/lib/analytics/net-revenue.ts`). Lãi gộp = doanh thu thuần − (giá vốn − giá vốn hàng trả đã nhập kho).
+  số tiền `credit_note_amount` (hàng đổi không tính). Dùng `fetchReturnsRowsDu` / `fetchReturnLines`
+  (`src/lib/analytics/sales.ts`), `traTheoHoaDon` / `traCuaKhach` (`src/lib/analytics/net-revenue.ts`). Lãi gộp = doanh thu
+  thuần − (giá vốn hàng bán − giá vốn hàng trả), giá vốn theo GIÁ NHẬP (mục dưới).
   Tiền của một hóa đơn trong danh sách là **số còn lại** sau hàng trả.
 
-### Lợi nhuận theo ngày: giá vốn theo NGÀY HĐ, bình quân trên phần CÓ giá
-Chủ nhà 10/12/2026 (Excel Báo cáo › Bán hàng › Lợi nhuận tháng 11 — biên các tuần 31% / 30% / 60% / 53%, các ngày từ −428% tới
-90%): *"Kiểm tra lại Báo cáo > Bán hàng> Mối quan tâm: Lợi nhuận, cảm giác tính sai bét, hôm lại rất nhiều, hôm lỗ."*
-- Tab Lợi nhuận của `/reports/sales` (có lọc hay không): giá vốn xuất = **dòng HĐ (bỏ hàng đổi, qua lọc) × giá vốn bình quân cơ sở
-  của kỳ, đặt vào `invoice_date`** (`giaVonXuatTheoNgayHd`, `src/lib/analytics/loi-nhuan-ngay.ts`), trừ giá vốn hàng trả đã nhập lại
-  (`giaVonTraCuaPhieu`, ngày trừ doanh số). Cùng luật Báo cáo tổng hợp (`dungDongBan`) và tab Nhân viên. Bản cũ (khi không lọc)
-  lấy giá trị PHIẾU XUẤT theo NGÀY GHI SỔ PHIẾU, sai ba chỗ:
-  · Sửa HĐ giữ ngày tờ cũ nhưng phiếu xuất mới ghi lúc sửa; HĐ lùi ngày cũng vậy → hôm có HĐ lãi ~100%, hôm ghi phiếu thì lỗ.
-  · Phiếu xuất trả NCC (`Xuất kho trả NCC — phiếu …`) bị tính là giá vốn bán hàng.
-  · Phiếu xuất kho lẻ (`issue_reason`) cũng bị tính là giá vốn bán hàng.
-  Tab không đọc dòng phiếu xuất nữa — đừng quay lại `vnDateOf(posted_at)` / `giaTriDongKho`.
-- **Bình quân trên phần CÓ giá** (mig 265):
-  · Lỗi cũ: khi bật bán vượt tồn (`allow_oversell`), `post_stock_export` (mig 138) để dòng không lấy được lô nào ở **lô trống + giá
-    0** (giá vốn chưa từng ghi). Bình quân cũ Σ tiền / Σ SL cộng SL ấy vào mẫu nên giá bị pha loãng.
-  · Nay dòng `dongXuatChuaCoGia` (lô null **và** giá 0) bị bỏ khỏi cả tử lẫn mẫu (`giaVonBinhQuanCoSo`). Dòng lấy từ lô giá 0 (có lô)
-    vẫn tính.
-  · Câu đọc dòng kho phải có `batch_id` (`COT_DONG_KHO`).
-  · `bao_cao_so_ban` trả thêm `gv[].sl_gia` và `tuMotLuot` chia cho nó. Sổ chưa chạy 265 thì chia Σ SL như cũ.
-  · Sổ giả e2e (`baoCaoSoBan`, `e2e/fixture.mjs`) cộng `sl_gia` cùng luật.
-  · Bình quân ở Báo cáo tổng hợp / Nhân viên / Bán hàng / Khách hàng đổi theo.
-- Mã hàng bán trong kỳ có bình quân = 0 (cả kỳ không có dòng xuất có giá) → khung vàng "N mã hàng chưa có giá vốn trong kỳ — lợi
-  nhuận đang tính giá vốn 0" (`ThieuGiaVonNotice`, `maThieuGiaVonKy`; tiền theo tờ gốc).
-- ⚠ Còn tính theo giá trị phiếu xuất (`giaVonXuat` / `giaVonTheoSp` / `fetchCogsForRange().cogs`, gồm cả xuất trả NCC và dòng bán
-  vượt tồn giá 0): Tài chính, Phân tích › Tổng quan / Chi phí – lợi nhuận, Hàng hoá › Lợi nhuận, Cuối ngày. Tab Lợi nhuận không còn
-  khớp các màn ấy — đã báo chủ nhà, chờ chốt.
-- ⚠ Hàng đổi lệch từ trước: giá vốn hàng trả nhập lại gồm cả hàng đổi về, còn dòng đổi xuất đi thì không tính giá vốn.
-- Khám sổ thật (chỉ đọc, MỘT câu): `supabase/diagnostics/kham_loi_nhuan_ngay.sql`. Câu này so cách cũ / mới theo từng ngày và đếm
-  các nguồn lệch: HĐ xuất kho khác ngày HĐ, dòng bán vượt tồn chưa giá (kèm ước giá vốn thiếu), lô giá 0, phiếu nhập hoàn thành muộn,
-  phiếu xuất không phải bán. Tự đổi sang giờ VN, vì SQL Editor chạy múi giờ UTC.
-- Bộ thử: `scripts/sql/thu-265-gia-von-binh-quan-co-gia.sql`, `scripts/sql/thu-kham-loi-nhuan-ngay.sql` (có mép kỳ theo giờ VN),
-  `tests/loi-nhuan-theo-ngay-hd.test.ts`, `tests/kham-loi-nhuan-ngay.test.ts`, `e2e/loi-nhuan-theo-ngay-hd.spec.ts` (thử cả đường
-  một lượt lẫn đường đọc từng bảng).
+### Lợi nhuận = giá bán − GIÁ NHẬP (mọi màn có lợi nhuận)
+Chủ nhà 10/12/2026 — sau lời kêu *"Kiểm tra lại Báo cáo > Bán hàng> Mối quan tâm: Lợi nhuận, cảm giác tính sai bét, hôm lại rất
+nhiều, hôm lỗ"* (Excel tháng 11: biên các ngày từ −428% tới 90%) và bản sửa bình quân phiếu xuất (mig 265): *"Lợi nhuận ko cần
+phức tạp vậy, lấy luôn giá bán - giá nhập (trường giá nhập trong sản phẩm hoặc giá trong phiếu nhập gần nhất (nếu có))"*. Hỏi
+lại, chốt: **mọi màn có lợi nhuận** (cả hàm máy chủ) một luật; **giá phiếu nhập gần nhất trước**, không có mới lấy ô Giá vốn.
+- Giá vốn một dòng = **SL × giá nhập của ĐÚNG đơn vị dòng** (`giaNhapDonVi`, `src/lib/purchasing/bang-gia-nhap.ts`):
+  1) bảng giá nhập (`purchase_price_lists` — phiếu nhập hoàn thành gần nhất tự ghi, mig 234) có giá đúng đơn vị → giá ấy;
+  2) có giá đơn vị cơ sở → × hệ số; 3) có giá đơn vị khác (xếp theo tên đơn vị) → giá × hệ số dòng / hệ số đơn vị ấy (NHÂN TRƯỚC);
+  4) ô **Giá vốn** của sản phẩm (`products.cost_price`, mỗi đơn vị cơ sở) × hệ số; 5) không có → 0.
+  Chỉ giá > 0; tròn tới đồng ở mỗi bước qua `tronDong` (JS lệch nhị phân ở mép .5 — đừng `Math.round` thẳng). Hệ số = hệ số chụp
+  trên dòng HĐ (> 0), không có thì danh mục (dòng trả không có cột hệ số → danh mục; cơ sở = 1, đơn vị lạ = 1).
+- Giá vốn = Σ dòng HĐ đã ghi sổ (bỏ hàng đổi) theo **`invoice_date`** − Σ dòng trả (bỏ hàng đổi) theo **`revenue_date`** (cùng tập
+  phiếu với `returns_value`). Hàng đổi hai chiều đều không tính (lệch "hàng đổi về có giá vốn, đổi đi không" của cách cũ hết).
+- Luật dùng chung: `src/lib/analytics/gia-von-nhap.ts` (`giaNhapCuaDong`, `giaVonDong`, `giaVonCacDong`, `giaVonTraTheoPhieu`,
+  `giaVonBanTheoSp`, `giaVonBanTheoNgayHd`, `maChuaCoGiaNhap`, `docGiaNhapBaoCao`, `soGiaVon`); Báo cáo tổng hợp: `dungDongBan`
+  (`nap-ban-hang.ts`), danh mục đọc `cost_price` + bảng giá nhập (`nap-danh-muc.ts`). Màn: Báo cáo tổng hợp (mọi tab), `/reports/`
+  sales (Lợi nhuận, Nhân viên), customers, products (Lợi nhuận), employees, end-of-day, finance (Kết quả HĐKD),
+  `/analytics/business/overview` + `cost-profit`. **Không đọc phiếu kho để tính giá vốn** — đừng quay lại `giaTriDongKho` /
+  phiếu xuất theo ngày ghi sổ (Sửa HĐ / HĐ lùi ngày dời giá vốn sang hôm khác, xuất trả NCC + xuất kho lẻ thành giá vốn bán hàng,
+  dòng bán vượt tồn giá 0 — các lỗi cũ).
+- Máy chủ cùng luật (mig 266): `_gia_nhap_don_vi(mặt hàng, đơn vị, hệ số)` (plpgsql STABLE SECURITY INVOKER) + `finance_pnl`
+  (`/reports/finance/pnl`: `cogs` = bán − trả, `returns_cogs` = giá vốn trả; `jit = off`; thu quyền `anon`). Sửa một bên thì sửa cả
+  hai — `tests/gia-von-nhap.test.ts` so TS với Postgres trên dữ liệu ngẫu nhiên, `scripts/sql/thu-266-gia-von-theo-gia-nhap.sql`.
+- Dùng **giá nhập HIỆN TẠI**: giá nhập đổi thì lợi nhuận kỳ đã qua đổi theo (đã nói chủ nhà).
+- RLS: chỉ chủ / quản lý / kế toán / thủ kho đọc được bảng giá nhập — vai khác (NVBH) lùi về ô Giá vốn, số lãi có thể khác.
+- Mã bán trong kỳ chưa có giá nhập lẫn ô Giá vốn → khung vàng "N mã hàng chưa có giá nhập — lợi nhuận đang tính giá vốn 0"
+  (`ThieuGiaVonNotice` ở `/reports/sales`, `bc-thieu-gia-von` + thẻ Lãi gộp "N mã chưa có giá nhập" ở Báo cáo tổng hợp).
+- `bao_cao_so_ban` vẫn trả `gv` / `gv_tra` (giá vốn phiếu xuất) cho bản app production cũ — app mới bỏ qua; gỡ khỏi hàm khi main
+  đã lên bản này. Mig 265 (bình quân phiếu xuất trên phần có giá) không còn cần — đã chạy cũng vô hại.
+- Đội test báo cáo: `scripts/sql/doi-test/bao-cao-du-lieu.sql` có giá nhập (P1 thùng 160.000 qua `luu_gia_nhap`, P3 chai 3.000, P5
+  ô Giá vốn 9.000); `tests/doi-bao-cao-cheo.test.ts` / `doi-bao-cao-loi.test.ts` chạy trên sổ thử `npp_bao_cao` (= `npp_tong` +
+  mig 266: `createdb -T npp_tong npp_bao_cao` rồi chạy mig 266; máy không có thì bỏ qua).
+- Bộ thử: `tests/gia-von-nhap.test.ts`, `tests/loi-nhuan-theo-ngay-hd.test.ts`, `e2e/loi-nhuan-theo-ngay-hd.spec.ts` (cả đường một
+  lượt lẫn đọc từng bảng), `e2e/bao-cao-*.spec.ts`, `e2e/doi-bao-cao*.spec.ts` (số theo giá nhập; phiếu kho / `gv` mang số khác).
 
 ### Chênh lệch giá của nhân viên
 Chủ nhà chốt lại 01/10/2026 (thay luật "giá lúc bán" của mig 218): *"hiện tại chỉ có 1 giá bán ra. Cách
@@ -708,15 +710,15 @@ Chủ nhà 23/10/2026: *"tốc độ load trang chậm lắm"* (đo bản build 
   · `docSoBanKy` = đúng tập dòng của cách cũ: **bỏ dòng hàng đổi** (như `fetchInvoiceLines`; `docSoBanMotLuot` thì trả đủ — Báo
   cáo tổng hợp / Nhân viên tự bỏ). `tuMotLuot` **xếp lại** `hd` (ngày giảm dần rồi id) và `tra` (id) như cách cũ — hàm máy chủ
   không xếp, mà `nhanVienPhieuTra` đoán NV phiếu trả cũ theo HĐ GẶP TRƯỚC khi hai HĐ cùng ngày (thiếu bước xếp là phiếu rơi
-  sang NV khác). Kèm `giaVonXuat` (= `fetchCogsForRange().cogs`) và `giaVonTheoSp` (Hàng hoá › Lợi nhuận).
+  sang NV khác). Giá vốn KHÔNG lấy từ hàm (`gv` / `gv_tra` bỏ qua — từ 10/12/2026 giá vốn = SL × giá nhập, mục "Lợi nhuận = giá
+  bán − GIÁ NHẬP").
   · Phần màn ấy chỉ cần khi mở một tab thì **đọc khi mở tab** (effect có `let bo` — đổi kỳ / tab giữa chừng thì bỏ kết quả cũ):
-  Bán hàng › Lợi nhuận không lọc (giá vốn THEO NGÀY — `fetchCogsForRange`, `canGiaVonNgay`); Hàng hoá › Giá trị kho / Xuất nhập
-  tồn (lô tồn `canLo`; phiếu kho + dòng + biến động `canXnt`). Bảng của từng tab chỉ tính khi đang xem (`if (variant !== …)`).
+  Hàng hoá › Giá trị kho / Xuất nhập tồn (lô tồn `canLo`; phiếu kho + dòng + biến động `canXnt`). Bảng của từng tab chỉ tính khi đang xem (`if (variant !== …)`).
   · Đo thực tế `[bao-cao-nap]`: khoá `bc-ban-hang`, `bc-khach-hang`, `bc-hang-hoa`, `bc-tai-chinh`, `pt-tong-quan`,
   `pt-chi-phi-loi-nhuan`, `pt-hang-tong-quan`, `pt-hang-nhom` (`/api/do-nap` nhận `bc-` / `pt-`).
   · Bấm thật so HAI đường trên cùng dữ liệu (chụp chữ trong `<main>` có hàm rồi tắt hàm, phải bằng nhau):
   `e2e/bao-cao-cu-mot-luot.spec.ts`. Sổ giả `bao_cao_so_ban` mang luật mig 228 (bỏ phiếu xuất của HĐ huỷ / "Đảo phiếu trả").
-  · Còn đọc từng bảng (không cần dòng bán hoặc khác nguồn): `end-of-day` (giá vốn theo phiếu xuất của từng HĐ), `channels`,
+  · Còn đọc từng bảng (không cần dòng bán hoặc khác nguồn): `end-of-day` (giá vốn = dòng của từng HĐ × giá nhập), `channels`,
   `/analytics/customers/*`, `suppliers`, `orders` (đơn hàng).
 
 ### Ảnh + vị trí điểm bán

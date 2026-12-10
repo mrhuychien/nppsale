@@ -15,19 +15,16 @@ import {
   fetchRevenueInvoicesDu,
   fetchInvoiceLines,
   fetchReturnsRowsDu,
-  fetchPostedStockEntries,
   fetchOrgRows,
   type InvoiceLineRow,
   type RevenueInvoiceRow,
   type ReturnSummaryRow as ReturnRowMeta,
-  fetchStockEntryLines,
   fetchReturnLines,
-  fetchReturnCosts,
-  giaVonBinhQuanCoSo,
   soLuongCoSoDongHd,
   soLuongCoSoDongTra,
-  type StockEntryLineRow,
 } from "@/lib/analytics/sales"
+import { docGiaNhapBaoCao, giaVonCacDong, giaVonTraTheoPhieu, soGiaVon } from "@/lib/analytics/gia-von-nhap"
+import type { GiaNhap } from "@/lib/purchasing/bang-gia-nhap"
 import type { SanPhamQuyDoi } from "@/lib/analytics/units"
 import { congSL, hienSLTheoDonVi, tongSLTheoDonVi, type SLTheoDonVi } from "@/lib/analytics/sl-theo-don-vi"
 import { ReportLoadNotice } from "../_components/report-load-notice"
@@ -61,11 +58,12 @@ interface CustomerRow {
   credit_limit: number
   phone: string | null
 }
-/** Mặt hàng kèm đơn vị quy đổi — SL cộng dồn quy về đơn vị cơ sở. */
+/** Mặt hàng kèm đơn vị quy đổi — SL cộng dồn quy về đơn vị cơ sở; "Giá vốn" mặc định (khi chưa có giá nhập). */
 interface ProductRow extends SanPhamQuyDoi {
   id: string
   sku: string
   name: string
+  cost_price?: number | string | null
 }
 interface ReturnLineRow {
   return_id: string
@@ -83,10 +81,6 @@ interface ReceivableRow {
   due_date: string | null
   status: string
   created_at: string
-}
-interface StockEntry {
-  id: string
-  type: string
 }
 
 export default function CustomersReportPage() {
@@ -108,17 +102,11 @@ export default function CustomersReportPage() {
   const [lines, setLines] = useState<InvoiceLineRow[]>([])
   const [returns, setReturns] = useState<ReturnRowMeta[]>([])
   const [returnLines, setReturnLines] = useState<ReturnLineRow[]>([])
-  /** Giá vốn hàng trả ĐÃ NHẬP LẠI KHO, theo phiếu trả — trừ giá vốn ở màn Lợi nhuận. */
-  const [returnCosts, setReturnCosts] = useState<Map<string, { total: number; byProduct: Map<string, number> }>>(
-    () => new Map()
-  )
   const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [products, setProducts] = useState<ProductRow[]>([])
   const [receivables, setReceivables] = useState<ReceivableRow[]>([])
-  const [stockEntries, setStockEntries] = useState<StockEntry[]>([])
-  const [stockLines, setStockLines] = useState<StockEntryLineRow[]>([])
-  /** Giá vốn bình quân cơ sở do hàm máy chủ gộp sẵn; `null` = đường đọc từng bảng (tự tính từ `stockLines`). */
-  const [giaVonMotLuot, setGiaVonMotLuot] = useState<Map<string, number> | null>(null)
+  /** Bảng giá nhập — giá vốn = SL × giá nhập của đúng đơn vị dòng (chủ nhà 10/12/2026). */
+  const [bangGiaNhap, setBangGiaNhap] = useState<Map<string, GiaNhap[]>>(new Map())
   const [loadError, setLoadError] = useState<string | null>(null)
   const [truncated, setTruncated] = useState(false)
 
@@ -142,19 +130,20 @@ export default function CustomersReportPage() {
       setLoading(true)
       setLoadError(null)
       const orgId = user.org_id
-      /* ⚠ CÔNG NỢ VÀ PHIẾU XUẤT HỎNG THÌ NÉM. Bản cũ chỉ `console.error`
+      /* ⚠ CÔNG NỢ VÀ BẢNG GIÁ NHẬP HỎNG THÌ NÉM. Bản cũ chỉ `console.error`
          rồi đọc `rows` rỗng → giá vốn 0 (lãi phồng) và công nợ 0. Khách
          hàng cũng đọc đủ theo trang: khách thứ 1.001 không có trong map
          thì dòng của họ mất tên, mất kênh.
          ⚠ MỘT LƯỢT (chủ nhà 03/11/2026: "chuyển nốt các báo cáo cũ đi em"): số bán cả kỳ (hoá đơn, dòng, phiếu trả, dòng
-         trả, giá vốn) qua `bao_cao_so_ban` CÙNG ĐỢT với danh mục + công nợ. Sổ chưa có hàm (`null`) → đọc từng bảng. */
-      const [mot, customersRes, productsRes, receivablesRes] = await Promise.all([
+         trả) qua `bao_cao_so_ban` CÙNG ĐỢT với danh mục + công nợ + bảng giá nhập. Sổ chưa có hàm (`null`) → đọc từng bảng.
+         Giá vốn = SL × giá nhập của dòng (chủ nhà 10/12/2026) — không đọc phiếu kho. */
+      const [mot, customersRes, productsRes, receivablesRes, giaNhap] = await Promise.all([
         docSoBanKy(supabase, range),
         fetchOrgRows<CustomerRow>(
           supabase, "customers", orgId, "id, store_name, channel, credit_limit, phone", "đọc khách hàng"
         ),
         fetchOrgRows<ProductRow>(
-          supabase, "products", orgId, "id, sku, name, base_unit, units:product_units(unit_name, conversion)", "đọc mặt hàng"
+          supabase, "products", orgId, "id, sku, name, base_unit, cost_price, units:product_units(unit_name, conversion)", "đọc mặt hàng"
         ),
         docDuHoacNem<ReceivableRow>(
           (from, to) =>
@@ -167,11 +156,13 @@ export default function CustomersReportPage() {
               .range(from, to),
           "đọc công nợ"
         ),
+        docGiaNhapBaoCao(supabase),
       ])
       if (conMoi()) setCustomers(customersRes.rows)
       if (conMoi()) setProducts(productsRes.rows)
       if (conMoi()) setReceivables(receivablesRes.rows)
-      const tranDanhMuc = customersRes.truncated || productsRes.truncated || receivablesRes.truncated
+      if (conMoi()) setBangGiaNhap(giaNhap.bang)
+      const tranDanhMuc = customersRes.truncated || productsRes.truncated || receivablesRes.truncated || giaNhap.truncated
 
       if (mot) {
         soHd = mot.hd.length
@@ -180,42 +171,28 @@ export default function CustomersReportPage() {
         if (conMoi()) setLines(mot.dongHd)
         if (conMoi()) setReturns(mot.tra)
         if (conMoi()) setReturnLines(mot.dongTra)
-        if (conMoi()) setReturnCosts(mot.giaVonTra)
-        if (conMoi()) setGiaVonMotLuot(mot.giaVonCoSo)
-        if (conMoi()) setStockEntries([])
-        if (conMoi()) setStockLines([])
         return
       }
 
-      const [invoiceRes, returnsRes, stockEntriesRes] = await Promise.all([
+      const [invoiceRes, returnsRes] = await Promise.all([
         fetchRevenueInvoicesDu(supabase, orgId, range),
         fetchReturnsRowsDu(supabase, orgId, range),
-        fetchPostedStockEntries(supabase, orgId, range, "export"),
       ])
       const invoiceList = invoiceRes.rows
       const returnsRows = returnsRes.rows
       soHd = invoiceList.length
-      if (conMoi()) setTruncated(tranDanhMuc || invoiceRes.truncated || returnsRes.truncated || stockEntriesRes.truncated)
-      const invoiceIds = invoiceList.map((o) => o.id)
-      const returnIds = returnsRows.map((r) => r.id)
-      const stockEntryIds = stockEntriesRes.rows.map((e) => e.id)
-      /* ⚠ PHÂN TRANG CẢ BA. Quá 1.000 dòng thì API trả đúng 1.000 kèm 200,
+      if (conMoi()) setTruncated(tranDanhMuc || invoiceRes.truncated || returnsRes.truncated)
+      /* ⚠ PHÂN TRANG CẢ HAI. Quá 1.000 dòng thì API trả đúng 1.000 kèm 200,
          không lỗi — báo cáo cộng thiếu mà trông vẫn bình thường. */
-      const [linesList, retLinesList, stockLinesList, retCosts] = await Promise.all([
-        fetchInvoiceLines(supabase, invoiceIds),
-        fetchReturnLines(supabase, returnIds),
-        fetchStockEntryLines(supabase, stockEntryIds),
-        fetchReturnCosts(supabase, returnIds),
+      const [linesList, retLinesList] = await Promise.all([
+        fetchInvoiceLines(supabase, invoiceList.map((o) => o.id)),
+        fetchReturnLines(supabase, returnsRows.map((r) => r.id)),
       ])
 
       if (conMoi()) setInvoices(invoiceList)
       if (conMoi()) setLines(linesList)
       if (conMoi()) setReturns(returnsRows)
       if (conMoi()) setReturnLines(retLinesList)
-      if (conMoi()) setReturnCosts(retCosts)
-      if (conMoi()) setGiaVonMotLuot(null)
-      if (conMoi()) setStockEntries(stockEntriesRes.rows)
-      if (conMoi()) setStockLines(stockLinesList)
     } catch (err) {
       if (conMoi()) setLoadError(errorMessage(err))
       loiNap = errorMessage(err)
@@ -244,6 +221,8 @@ export default function CustomersReportPage() {
     for (const p of products) m.set(p.id, p)
     return m
   }, [products])
+  /** Danh mục kèm giá nhập — giá vốn một dòng = SL × giá nhập đúng đơn vị dòng (`gia-von-nhap.ts`, chủ nhà 10/12/2026). */
+  const soGv = useMemo(() => soGiaVon(productMap, bangGiaNhap), [productMap, bangGiaNhap])
 
   // helper: returns map of return_id -> customer_id (need to fetch from returns)
   const returnIdToCustomer = useMemo(() => {
@@ -318,14 +297,14 @@ export default function CustomersReportPage() {
    * ⚠ LỢI NHUẬN TÍNH TRÊN SỐ THUẦN (chủ nhà 25/09/2026: "Rà soát lại toàn bộ doanh
    *   số tính bằng số đi - số trả"). Doanh thu thuần = Σ hóa đơn đã ghi sổ − hàng
    *   trả trừ trong kỳ (cùng luật công nợ, `fetchReturnsRowsDu`); giá vốn thuần =
-   *   giá vốn hàng bán − giá vốn hàng trả đã nhập lại kho (`fetchReturnCosts`).
-   *   Chỉ trừ doanh thu mà không trừ giá vốn là hạ lãi oan; ngược lại là lãi phồng.
+   *   giá vốn hàng bán − giá vốn hàng trả, mỗi dòng = SL × giá nhập đúng đơn vị
+   *   (chủ nhà 10/12/2026). Chỉ trừ doanh thu mà không trừ giá vốn là hạ lãi oan;
+   *   ngược lại là lãi phồng.
    */
   type ProfitRow = SalesRow & { cogs: number; returnCost: number; profit: number; margin: number }
   const profitRows: ProfitRow[] = useMemo(() => {
     if (variant !== "profit") return []
-    // Giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ theo mặt hàng trong kỳ — bản hàm máy chủ gộp sẵn, hoặc tự tính từ dòng phiếu xuất.
-    const avgCost = giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines)
+    const giaVonTra = giaVonTraTheoPhieu(returnLines, soGv)
     const linesByInvoice = new Map<string, InvoiceLineRow[]>()
     for (const l of lines) {
       const a = linesByInvoice.get(l.invoice_id) || []
@@ -353,21 +332,17 @@ export default function CustomersReportPage() {
       const e = dong(o.customer_id, c)
       e.orders += 1
       e.revenue += Number(o.total || 0)
-      const ls = linesByInvoice.get(o.id) || []
-      for (const l of ls) {
-        // SL cơ sở × giá vốn mỗi đơn vị cơ sở.
-        e.cogs += soLuongCoSoDongHd(l, productMap.get(l.product_id)) * (avgCost.get(l.product_id) || 0)
-      }
+      e.cogs += giaVonCacDong(linesByInvoice.get(o.id), soGv)
       m.set(o.customer_id, e)
     }
-    /* Hàng trả trừ trong kỳ: trừ doanh thu (tiền trả) VÀ giá vốn (hàng đã về kho).
+    /* Hàng trả trừ trong kỳ: trừ doanh thu (tiền trả) VÀ giá vốn (dòng trả × giá nhập).
        Khách chỉ có phiếu trả trong kỳ vẫn có dòng — doanh thu thuần âm, như màn Bán hàng. */
     for (const r of returns) {
       const c = customerMap.get(r.customer_id)
       if (!matchSearch(c)) continue
       const e = dong(r.customer_id, c)
       e.returnValue += Number(r.credit_note_amount || 0)
-      e.returnCost += returnCosts.get(r.id)?.total || 0
+      e.returnCost += giaVonTra.get(r.id)?.total || 0
       m.set(r.customer_id, e)
     }
     return Array.from(m.values())
@@ -378,7 +353,7 @@ export default function CustomersReportPage() {
         return { ...r, netRevenue, cogs, profit, margin: netRevenue > 0 ? (profit / netRevenue) * 100 : 0 }
       })
       .sort((a, b) => b.profit - a.profit)
-  }, [variant, invoices, lines, stockLines, giaVonMotLuot, returns, returnCosts, customerMap, productMap, matchSearch])
+  }, [variant, invoices, lines, returns, returnLines, soGv, customerMap, matchSearch])
 
   // -------------------- Công nợ --------------------
   type RecvRow = {
@@ -542,9 +517,6 @@ export default function CustomersReportPage() {
   }
 
   if (authLoading) return <Skeleton className="h-64" />
-
-  // Suppress unused warning
-  void stockEntries
 
   return (
     <ReportShell

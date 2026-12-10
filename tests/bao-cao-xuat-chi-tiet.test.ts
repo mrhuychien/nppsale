@@ -16,7 +16,7 @@ dm.khach.set("k1", { ten: "Tạp hoá Cô Ba", sdt: "0911111111", diaChi: "1 Lê
 dm.sp.set("sua", {
   ten: "Sữa hộp", sku: "SUA1", thuongHieu: "", ncc: "c1", donViCoSo: "hộp",
   donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }], giaBan: 10000,
-  bangGia: [{ ten: "hộp", gia: 10000 }, { ten: "thùng", gia: 230000 }],
+  bangGia: [{ ten: "hộp", gia: 10000 }, { ten: "thùng", gia: 230000 }], giaVonMacDinh: 8000,
 })
 
 /** HĐ 1: 2 thùng × 235.000 (giá bảng thùng 230.000) + 5 hộp × 10.000, giảm cả đơn 20.000 → total 500.000. Trả 1 thùng. */
@@ -28,8 +28,6 @@ const ban = dungDongBan({
   ],
   tra: [{ id: "r1", status: "completed", customer_id: "k1", credit_note_amount: -230000, created_at: "2026-10-02", sales_user_id: "nv1", invoice_id: "h1", ma: "TH-1", lyDo: "damaged", tuSinh: false }],
   dongTra: [{ return_id: "r1", product_id: "sua", unit_name: "thùng", quantity: 1, unit_price: 230000, line_total: 230000 }],
-  giaVonCoSo: new Map([["sua", 8000]]),
-  giaVonTra: new Map([["r1", { total: 192000, byProduct: new Map([["sua", 192000]]) }]]),
   nvTra: new Map([["r1", "nv1"]]),
   dm,
 })
@@ -69,6 +67,13 @@ describe("Excel Bán hàng — sheet Chi tiết dòng", () => {
     expect(c(tra, "DT thuần (phân bổ)")).toBe(-230000)
     const tong = rows.slice(1).reduce((s, r) => s + Number(c(r, "DT thuần (phân bổ)")), 0)
     expect(tong).toBe(500000 - 230000)
+  })
+  it("giá vốn dòng = SL × giá nhập của đúng đơn vị (Giá vốn sản phẩm 8.000 / hộp × hệ số); dòng trả mang dấu âm", () => {
+    expect(c(rows[1], "Giá vốn")).toBe(2 * 24 * 8000)
+    expect(c(rows[2], "Giá vốn")).toBe(5 * 8000)
+    expect(c(rows[3], "Giá vốn")).toBe(-24 * 8000)
+    const lai = rows.slice(1).reduce((s, r) => s + Number(c(r, "Lãi gộp")), 0)
+    expect(lai).toBe(500000 - 230000 - (2 * 24 * 8000 + 5 * 8000 - 24 * 8000))
   })
   it("không xem giá vốn thì không có cột giá vốn / lãi gộp", () => {
     const an = chiTietBan({ ...ban, dm, giaVon: false })[0]

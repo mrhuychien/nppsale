@@ -37,15 +37,16 @@ describe("trang /bao-cao/nhan-vien dựng CHÍNH báo cáo Nhân viên", () => {
     expect(NV).toContain("anMoiQuanTam={chiHangBan}")
     expect(NV).toContain('title={chiHangBan ? "Hàng bán theo nhân viên" : "Báo cáo nhân viên"}')
   })
-  it("màn riêng không đọc giá vốn (phiếu xuất, dòng kho, giá vốn hàng trả) — bảng không có cột giá vốn", () => {
-    expect(NV).toContain('chiHangBan ? Promise.resolve(KHONG_PHIEU_KHO) : fetchPostedStockEntries(supabase, orgId, range, "export")')
-    expect(NV).toMatch(/chiHangBan \? Promise\.resolve\(new Map\(\)[^)]*\) : fetchReturnCosts\(supabase, returnIds\)/)
+  it("màn riêng không đọc giá vốn (bảng giá nhập, \"Giá vốn\" của sản phẩm) — bảng không có cột giá vốn", () => {
+    // Giá vốn = giá nhập (chủ nhà 10/12/2026) — màn riêng không có tab Lợi nhuận nên không đọc hai nguồn ấy.
+    expect(NV).toContain("chiHangBan ? Promise.resolve(KHONG_GIA_NHAP) : docGiaNhapBaoCao(supabase)")
+    expect(NV).toContain('${chiHangBan ? "" : "cost_price, "}${COT_SP_QUY_DOI}')
     // Đọc lại khi đổi vai (khoá của `load`).
     expect(NV).toContain("}, [user?.org_id, range, supabase, batLuot, chiHangBan])")
     // Phép "Hàng bán theo nhân viên" không dùng giá vốn — bỏ đọc là an toàn.
     const i = NV.indexOf("const employeeSummaryRows: SummaryRow[] = useMemo(")
     const than = NV.slice(i, NV.indexOf("const handleExport", i))
-    for (const x of ["avgCostMap", "returnCosts", "stockLines"]) expect(than, x).not.toContain(x)
+    for (const x of ["soGv", "giaVonTra", "giaVon", "cost_price"]) expect(than, x).not.toContain(x)
   })
   it("ReportShell ẩn ô Mối quan tâm chỉ khi được bảo (`anMoiQuanTam`) — báo cáo khác không đổi", () => {
     const s = doc("src/components/analytics/report-shell.tsx")

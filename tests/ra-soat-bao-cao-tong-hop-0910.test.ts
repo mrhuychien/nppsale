@@ -107,8 +107,6 @@ describe("giảm giá cả đơn chia theo dòng — lọc mặt hàng ra đúng
     ],
     tra: [],
     dongTra: [],
-    giaVonCoSo: new Map(),
-    giaVonTra: new Map(),
     nvTra: new Map(),
     dm,
   })

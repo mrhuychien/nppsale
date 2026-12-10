@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { docDuHoacNem } from "@/lib/supabase/aggregate"
+import { docGiaNhapBaoCao, type HangGiaVon } from "@/lib/analytics/gia-von-nhap"
 import { danhMucRong, type DanhMucBC } from "./cong"
 
 type Trang = PromiseLike<{ data: unknown; error: { message: string } | null; count?: number | null }>
@@ -36,6 +37,7 @@ interface SpTho {
   primary_supplier_id: string | null
   base_unit: string | null
   sell_price?: number | string | null
+  cost_price?: number | string | null
   units?: { unit_name: string; conversion: number | string }[] | null
   price_lists?: { unit_name: string; price: number | string; group_id: string | null }[] | null
 }
@@ -53,9 +55,11 @@ export async function napDanhMuc(sb: SupabaseClient, orgId: string): Promise<Ket
       if (them) q = them(q as never) as typeof q
       return q.order("id").range(from, to) as unknown as Trang
     }, `đọc ${bang}`)
-  const [kh, sp, nv, nhom, tuyen, ncc, pc] = await Promise.all([
+  /* Giá vốn = giá nhập (chủ nhà 10/12/2026): `cost_price` + bảng giá nhập đi CÙNG ĐỢT. NVBH đọc bảng giá nhập ra rỗng (RLS mig
+     234) — NVBH không xem giá vốn, màn của NVBH không có cột lãi. */
+  const [kh, sp, nv, nhom, tuyen, ncc, pc, gn] = await Promise.all([
     doc<KhachTho>("customers", "id, store_name, phone, address, group_id, channel, province, payment_terms, credit_limit"),
-    doc<SpTho>("products", "id, sku, name, brand, primary_supplier_id, base_unit, sell_price, units:product_units(unit_name, conversion), price_lists(unit_name, price, group_id)"),
+    doc<SpTho>("products", "id, sku, name, brand, primary_supplier_id, base_unit, sell_price, cost_price, units:product_units(unit_name, conversion), price_lists(unit_name, price, group_id)"),
     doc<{ id: string; full_name: string }>("users", "id, full_name"),
     doc<{ id: string; name: string }>("customer_groups", "id, name"),
     doc<{ id: string; code: string | null; name: string }>("sales_routes", "id, code, name"),
@@ -65,6 +69,7 @@ export async function napDanhMuc(sb: SupabaseClient, orgId: string): Promise<Ket
       "customer_id, user_id, status",
       (q) => (q as unknown as { eq: (a: string, b: string) => unknown }).eq("role", "primary")
     ),
+    docGiaNhapBaoCao(sb),
   ])
   const dm = danhMucRong()
   for (const u of nv.rows) dm.nv.set(u.id, u.full_name)
@@ -107,10 +112,27 @@ export async function napDanhMuc(sb: SupabaseClient, orgId: string): Promise<Ket
       giaBan: Number(p.sell_price) || 0,
       // Chỉ bảng giá CHUNG (group_id rỗng) là giá niêm yết — như `giaNiemYetDonVi`.
       bangGia: (p.price_lists || []).filter((g) => !g.group_id).map((g) => ({ ten: g.unit_name, gia: Number(g.price) || 0 })),
+      giaNhap: gn.bang.get(p.id) ?? [],
+      giaVonMacDinh: Number(p.cost_price) || 0,
     })
   }
-  const thieu = [kh, sp, nv, nhom, tuyen, ncc, pc].some((r) => r.truncated)
+  const thieu = [kh, sp, nv, nhom, tuyen, ncc, pc, gn].some((r) => r.truncated)
   return { dm, thieu }
+}
+
+/**
+ * Mặt hàng ở dạng `giaVonDong` đọc (`gia-von-nhap.ts`) — dựng từ danh mục. ⚠ ĐỦ đơn vị quy đổi của danh mục (`donVi` đã bỏ
+ * đơn vị cơ sở + hệ số ≤ 0 — đúng tập `heSo` / bước 3 của `giaNhapDonVi` dùng).
+ */
+export function hangGiaVonTuDanhMuc(dm: DanhMucBC, spId: string): HangGiaVon | null {
+  const s = dm.sp.get(spId)
+  if (!s) return null
+  return {
+    base_unit: s.donViCoSo,
+    units: (s.donVi || []).map((u) => ({ unit_name: u.ten, conversion: u.heSo })),
+    cost_price: s.giaVonMacDinh ?? 0,
+    gia_nhap: s.giaNhap ?? [],
+  }
 }
 
 /** Quy đổi cho `heSoQuyDoi` — dựng từ danh mục (không đọc lại bảng). */

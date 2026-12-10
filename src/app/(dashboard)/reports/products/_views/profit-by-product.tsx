@@ -11,7 +11,7 @@ export interface ProfitByProductRow {
   qtyTheoDv: SLTheoDonVi
   /** Doanh thu THUẦN = dòng hóa đơn − dòng hàng trả (chủ nhà 25/09/2026: "số đi - số trả"). */
   revenue: number
-  /** Giá vốn THUẦN = phiếu xuất − giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn THUẦN = Σ dòng bán − Σ dòng trả, mỗi dòng = SL × giá nhập đúng đơn vị (chủ nhà 10/12/2026). */
   cogs: number
   profit: number
   margin: number

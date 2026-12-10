@@ -6,7 +6,8 @@
  *    luật; giảm giá cả đơn là cột riêng (`chenhDong`, src/lib/analytics/chenh-lech.ts).
  *  - Quy đổi đơn vị: cộng SL qua nhiều dòng → đơn vị cơ sở (`soLuongCoSo`, `heSoQuyDoi` ưu tiên hệ số chụp);
  *    tiền = SL × giá của đúng đơn vị (`giaNiemYetDonVi`).
- *  - Doanh số thuần = đi − trả; lãi gộp = thuần − (giá vốn − giá vốn hàng trả đã nhập kho).
+ *  - Doanh số thuần = đi − trả; lãi gộp = thuần − (giá vốn bán − giá vốn hàng trả); giá vốn mỗi dòng = SL × giá nhập của
+ *    đúng đơn vị dòng (chủ nhà 10/12/2026: "lấy luôn giá bán - giá nhập", `gia-von-nhap.ts`).
  *  - invoice_date là DATE: so ngày theo giờ VN; công nợ không kẹp 0.
  */
 import { describe, it, expect } from "vitest"
@@ -16,7 +17,7 @@ import { dungDongBan, tuMotLuot } from "../src/lib/bao-cao/nap-ban-hang"
 import { congBan, gomBan, danhMucRong, type DanhMucBC } from "../src/lib/bao-cao/cong"
 import { chiTietBan } from "../src/lib/bao-cao/xuat-chi-tiet"
 import { quyDoiTuDanhMuc } from "../src/lib/bao-cao/nap-danh-muc"
-import { giamGiaHoaDon, soLuongCoSoDongHd, soLuongCoSoDongTra, giaVonBinhQuanCoSo, summariseSales } from "../src/lib/analytics/sales"
+import { giamGiaHoaDon, soLuongCoSoDongHd, soLuongCoSoDongTra, summariseSales } from "../src/lib/analytics/sales"
 import { nhanVienPhieuTra } from "../src/lib/analytics/hang-ban-nhan-vien"
 import { tinhTongQuan, cuaSoKy, mocDoc, gopCongNo, hoaDonCanTraNv, momPct, type DuLieuTongQuan } from "../src/app/(dashboard)/reports/_lib/tong-quan"
 import { vnDateKey } from "../src/lib/orders/status-tone"
@@ -126,7 +127,7 @@ describe("chenhDong — SL × (đơn giá chứng từ − giá bảng cùng đ�
 })
 
 // ───────────────────────────── sales.ts helpers ─────────────────────────────
-describe("sales.ts — giảm giá HĐ, SL cơ sở, giá vốn bình quân, tổng hợp", () => {
+describe("sales.ts — giảm giá HĐ, SL cơ sở, tổng hợp", () => {
   it("giảm giá cả đơn = Σ line_total − subtotal (không âm khi làm tròn)", () => {
     expect(giamGiaHoaDon({ subtotal: 400000 }, [{ line_total: 450000 }])).toBe(50000)
     expect(giamGiaHoaDon({ subtotal: 580000 }, [{ line_total: 480000 }, { line_total: 100000 }])).toBe(0)
@@ -135,25 +136,17 @@ describe("sales.ts — giảm giá HĐ, SL cơ sở, giá vốn bình quân, t�
     expect(soLuongCoSoDongHd({ quantity: 2, unit_name: "Thung 24", conversion_factor: 20 }, P1)).toBe(40)
     expect(soLuongCoSoDongTra({ quantity: 2, unit_name: "Thung 24" }, P1)).toBe(48)
   })
-  it("giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ: qty_in_base_uom ưu tiên, thiếu thì quantity × hệ số chụp", () => {
-    const m = giaVonBinhQuanCoSo([
-      { product_id: "p", quantity: 2, qty_in_base_uom: 48, conversion_factor_snapshot: 24, unit_cost: 7000 },
-      { product_id: "p", quantity: 1, qty_in_base_uom: null, conversion_factor_snapshot: 24, unit_cost: 8000 },
-      { product_id: "q", quantity: -5, qty_in_base_uom: -5, conversion_factor_snapshot: 1, unit_cost: 0 },
-    ])
-    expect(m.get("p")).toBeCloseTo((48 * 7000 + 24 * 8000) / 72, 6)
-    expect(m.get("q")).toBe(0)
-  })
   it("summariseSales: thuần = đi − trả; lãi gộp = thuần − giá vốn", () => {
     expect(summariseSales([{ total: 1039000 }], 434000, 468000)).toMatchObject({ revenue: 1039000, netRevenue: 605000, grossProfit: 137000, invoiceCount: 1 })
   })
 })
 
 // ───────────────────────────── dựng dòng bán (dungDongBan) ─────────────────────────────
+/** Giá vốn = giá nhập (chủ nhà 10/12/2026): P1 có bảng giá nhập 7.000 / lon; P5 chưa có → "Giá vốn" ở sản phẩm 9.000 / lon. */
 function dmMau(): DanhMucBC {
   const dm = danhMucRong()
-  dm.sp.set("P1", { ten: "P1", sku: "SNP-001", thuongHieu: "", ncc: "", donViCoSo: "lon", donViLon: { ten: "Thung 24", heSo: 24 }, donVi: [{ ten: "Thung 24", heSo: 24 }], giaBan: 0, bangGia: [{ ten: "lon", gia: 10000 }, { ten: "Thung 24", gia: 228000 }] })
-  dm.sp.set("P5", { ten: "P5", sku: "SNP-005", thuongHieu: "", ncc: "", donViCoSo: "lon", donViLon: null, donVi: [], giaBan: 0, bangGia: [{ ten: "lon", gia: 14000 }] })
+  dm.sp.set("P1", { ten: "P1", sku: "SNP-001", thuongHieu: "", ncc: "", donViCoSo: "lon", donViLon: { ten: "Thung 24", heSo: 24 }, donVi: [{ ten: "Thung 24", heSo: 24 }], giaBan: 0, bangGia: [{ ten: "lon", gia: 10000 }, { ten: "Thung 24", gia: 228000 }], giaNhap: [{ unit_name: "lon", price: 7000 }] })
+  dm.sp.set("P5", { ten: "P5", sku: "SNP-005", thuongHieu: "", ncc: "", donViCoSo: "lon", donViLon: null, donVi: [], giaBan: 0, bangGia: [{ ten: "lon", gia: 14000 }], giaVonMacDinh: 9000 })
   dm.khach.set("KH1", { ten: "KH1", nhom: "", kenh: "Tạp hoá", tinh: "", nv: "", hanMuc: 0, hanNo: 0 })
   dm.nv.set("A", "NV A")
   return dm
@@ -167,7 +160,7 @@ const dhd = (id: string, inv: string, sp: string, unit: string, cf: number, q: n
 })
 
 describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, chênh", () => {
-  const base = { giaVonCoSo: new Map([["P1", 7000], ["P5", 9000]]), giaVonTra: new Map(), nvTra: new Map<string, string>(), dm: dmMau(), tra: [], dongTra: [] }
+  const base = { nvTra: new Map<string, string>(), dm: dmMau(), tra: [], dongTra: [] }
 
   it("Σ tiền dòng của HĐ = total (gồm VAT, sau giảm cả đơn); giảm đơn CHIA theo tỉ lệ dòng, Σ = giảm của HĐ", () => {
     const { dong } = dungDongBan({
@@ -182,7 +175,7 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
     expect(dong.reduce((s, l) => s + (l.giamDon || 0), 0)).toBe(50000)
     // chênh trước thuế, không trộn giảm giá đơn: 30 × (15.000 − 14.000)
     expect(dong.reduce((s, l) => s + (l.tienTT! - l.niemYet!), 0)).toBe(30000)
-    // giá vốn = SL cơ sở × bình quân
+    // giá vốn = SL × giá nhập của đơn vị dòng (P5 chưa có bảng giá nhập → "Giá vốn" ở sản phẩm 9.000)
     expect(dong.reduce((s, l) => s + l.giaVon, 0)).toBe(270000)
   })
 
@@ -206,16 +199,40 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
     expect(dong[0].tien).toBe(100000)
   })
 
-  it("thùng: SL cơ sở = SL × hệ số chụp; mặt hàng không có giá vốn kỳ → cờ thieuGV", () => {
+  it("thùng: SL cơ sở = SL × hệ số chụp; giá vốn = giá nhập lon × hệ số CHỤP trên dòng", () => {
     const { dong } = dungDongBan({
       ...base,
-      giaVonCoSo: new Map(),
+      hoaDon: [hd("H1", 480000, 480000)],
+      // Danh mục nay 24, tờ chụp 20 (hệ số đổi sau khi bán) → giá vốn theo 20 như SL.
+      dongHd: [dhd("a", "H1", "P1", "Thung 24", 20, 2, 240000)],
+    })
+    expect(dong[0].sl).toBe(40)
+    expect(dong[0].giaVon).toBe(2 * 20 * 7000)
+    expect(dong[0].thieuGV).toBeUndefined()
+  })
+
+  it("mặt hàng chưa có giá nhập (không bảng giá nhập, không \"Giá vốn\") → giá vốn 0 + cờ thieuGV", () => {
+    const dm = dmMau()
+    dm.sp.get("P1")!.giaNhap = [{ unit_name: "lon", price: 0 }]
+    const { dong } = dungDongBan({
+      ...base,
+      dm,
       hoaDon: [hd("H1", 480000, 480000)],
       dongHd: [dhd("a", "H1", "P1", "Thung 24", 24, 2, 240000)],
     })
     expect(dong[0].sl).toBe(48)
+    expect(dong[0].giaVon).toBe(0)
     expect(dong[0].thieuGV).toBe(true)
     expect(dong[0].niemYet).toBe(456000)
+  })
+
+  it("HĐ hàng tặng 0đ (Σ tiền dòng = 0): hàng vẫn đi → giá vốn vẫn tính (như finance_pnl, mig 266)", () => {
+    const { dong } = dungDongBan({
+      ...base,
+      hoaDon: [hd("H5", 0, 0)],
+      dongHd: [dhd("a", "H5", "P5", "lon", 1, 2, 0), dhd("b", "H5", "P1", "Thung 24", 24, 1, 0)],
+    })
+    expect(dong).toEqual([expect.objectContaining({ loai: 1, tien: 0, sl: 0, giaVon: 2 * 9000 + 24 * 7000 })])
   })
 
   it("HĐ không có dòng: một dòng mang cả total, SL 0", () => {
@@ -223,14 +240,13 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
     expect(dong).toEqual([expect.objectContaining({ tien: 50000, sl: 0, loai: 1 })])
   })
 
-  it("phiếu trả: Σ tiền dòng = credit_note_amount; giá vốn trả chia theo SL cơ sở; chênh trả trước thuế", () => {
+  it("phiếu trả: Σ tiền dòng = credit_note_amount; giá vốn trả = SL × giá nhập (hệ số danh mục); chênh trả trước thuế", () => {
     const { dong, phieuTra } = dungDongBan({
       ...base,
       hoaDon: [],
       dongHd: [],
       tra: [{ id: "R1", status: "completed", customer_id: "KH1", credit_note_amount: 264000, created_at: "2026-10-04", sales_user_id: "A", invoice_id: "H1", ma: "TH-1", lyDo: "damaged", tuSinh: false }],
       dongTra: [{ return_id: "R1", product_id: "P1", unit_name: "Thung 24", quantity: 1, unit_price: 240000, line_total: 264000 }],
-      giaVonTra: new Map([["R1", { total: 168000, byProduct: new Map([["P1", 168000]]) }]]),
       nvTra: new Map([["R1", "A"]]),
     })
     expect(dong).toHaveLength(1)
@@ -239,14 +255,22 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
     expect(phieuTra[0]).toMatchObject({ ma: "TH-1", loai: "Tự lập", hd: "H1", tien: 264000 })
   })
 
-  it("phiếu trả không dòng (chỉ có hàng đổi): một dòng mang credit, giá vốn trả tổng", () => {
+  it("phiếu trả không dòng (chỉ có hàng đổi): một dòng mang credit, giá vốn 0 (hàng đổi không có giá vốn)", () => {
     const { dong } = dungDongBan({
       ...base, hoaDon: [], dongHd: [],
       tra: [{ id: "R9", status: "completed", customer_id: "KH1", credit_note_amount: 0, created_at: "2026-10-04", sales_user_id: null }],
       dongTra: [],
-      giaVonTra: new Map([["R9", { total: 14000, byProduct: new Map([["P1", 14000]]) }]]),
     })
-    expect(dong).toEqual([expect.objectContaining({ loai: -1, tien: 0, giaVon: 14000 })])
+    expect(dong).toEqual([expect.objectContaining({ loai: -1, tien: 0, giaVon: 0 })])
+  })
+
+  it("phiếu trả dòng 0đ (Σ tiền dòng = 0): hàng vẫn về → giá vốn trả vẫn tính", () => {
+    const { dong } = dungDongBan({
+      ...base, hoaDon: [], dongHd: [],
+      tra: [{ id: "R8", status: "completed", customer_id: "KH1", credit_note_amount: 0, created_at: "2026-10-04", sales_user_id: null }],
+      dongTra: [{ return_id: "R8", product_id: "P5", unit_name: "lon", quantity: 2, unit_price: 0, line_total: 0 }],
+    })
+    expect(dong).toEqual([expect.objectContaining({ loai: -1, tien: 0, sl: 2, giaVon: 2 * 9000 })])
   })
 
   it("congBan: thuần = đi − trả; lãi gộp = thuần − (giá vốn − giá vốn hàng trả)", () => {
@@ -256,7 +280,6 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
       dongHd: [dhd("l1", "H2", "P5", "lon", 1, 30, 15000)],
       tra: [{ id: "R4", status: "completed", customer_id: "KH1", credit_note_amount: 70000, created_at: "2026-10-04", sales_user_id: "A" }],
       dongTra: [{ return_id: "R4", product_id: "P5", unit_name: "lon", quantity: 5, unit_price: 14000, line_total: 70000 }],
-      giaVonTra: new Map([["R4", { total: 45000, byProduct: new Map([["P5", 45000]]) }]]),
       nvTra: new Map([["R4", "A"]]),
     })
     const t = congBan(dong)
@@ -269,7 +292,7 @@ describe("dungDongBan — phân bổ tiền HĐ / phiếu trả, giá vốn, ch�
 })
 
 describe("tuMotLuot — hàm máy chủ → dòng thô", () => {
-  it("ngày phiếu trả = revenue_date; giá vốn bình quân = tiền / SL; giá vốn trả cộng theo phiếu + mặt hàng", () => {
+  it("ngày phiếu trả = revenue_date; `gv` / `gv_tra` (giá phiếu xuất, cho bản app cũ) bị bỏ qua — giá vốn = giá nhập", () => {
     const x = tuMotLuot({
       hd: [{ ...hd("H", 1, 1), sales_user_id: null }],
       dong_hd: [],
@@ -281,10 +304,7 @@ describe("tuMotLuot — hàm máy chủ → dòng thô", () => {
     expect(x.hd[0].sales_user_id).toBe("")
     expect(x.tra[0]).toMatchObject({ created_at: "2026-10-02", credit_note_amount: 100000 })
     expect(x.traThem.get("R")).toEqual({ ma: "TH-9", lyDo: "damaged", tuSinh: true })
-    expect(x.giaVonCoSo.get("P1")).toBe(7000)
-    expect(x.giaVonCoSo.get("P0")).toBe(0)
-    expect(x.giaVonTra.get("R")!.total).toBe(157)
-    expect(x.giaVonTra.get("R")!.byProduct.get("P1")).toBe(150)
+    expect(Object.keys(x).sort()).toEqual(["dongHd", "dongTra", "hd", "thieu", "tra", "traThem"])
   })
 })
 
@@ -311,8 +331,6 @@ describe("nhanVienPhieuTra — NV của phiếu trả", () => {
 describe("chiTietBan — sheet Chi tiết dòng", () => {
   const dm = dmMau()
   const { dong, hoaDon, phieuTra } = dungDongBan({
-    giaVonCoSo: new Map([["P1", 7000]]),
-    giaVonTra: new Map([["R1", { total: 168000, byProduct: new Map([["P1", 168000]]) }]]),
     nvTra: new Map([["R1", "A"]]),
     dm,
     hoaDon: [hd("H1", 585000, 585000)],

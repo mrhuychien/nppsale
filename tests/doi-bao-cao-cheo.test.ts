@@ -7,6 +7,9 @@
  * bao_cao_so_ban → `tuMotLuot` → `dungDongBan`; `napDanhMuc` dựng danh mục) và cộng bằng `congBan` /
  * `gomBan` / `chiTietBan`. Ba con số phải bằng nhau: SQL == TS == tính tay theo luật CLAUDE.md.
  *
+ * Giá vốn = GIÁ NHẬP (chủ nhà 10/12/2026, mig 266): `finance_pnl` tra giá bằng `_gia_nhap_don_vi`, TS bằng `giaNhapDonVi` —
+ * bộ dữ liệu có đủ bốn bước tra giá (đúng đơn vị · đơn vị cơ sở × hệ số · đơn vị khác quy đổi · ô "Giá vốn" của sản phẩm).
+ *
  * Không có Postgres thử (máy CI) → bỏ qua cả khối (skip), không đỏ giả.
  *   Biến môi trường: PG_THU_HOST (mặc định /tmp/pgtest), PG_THU_PORT (55432), PG_THU_DB (npp_bao_cao).
  */
@@ -68,6 +71,7 @@ describe.skipIf(!coDb)("kiểm chéo SQL ↔ TS — Báo cáo tổng hợp, kỳ
       })),
       products: (so!.sp as Record<string, unknown>[]).map((p) => ({ ...p, name: p.sku, brand: null, primary_supplier_id: null })),
       users: [{ id: id("NVA"), full_name: "NV A" }, { id: id("NVB"), full_name: "NV B" }],
+      purchase_price_lists: so!.gia_nhap as unknown[],
     }
     dm = (await napDanhMuc(sbGia(null, bang), "org")).dm
     ban = await napSoBan(sbGia(so!.so_ban, bang), "org", "", "", dm)
@@ -90,16 +94,37 @@ describe.skipIf(!coDb)("kiểm chéo SQL ↔ TS — Báo cáo tổng hợp, kỳ
     expect(Number(so!.ds.period_orders)).toBe(4)
   })
 
-  it("giá vốn hàng trả đã nhập kho: TS == finance_pnl.returns_cogs == 227.000 (R1 182.000 + R4 45.000; H3 chưa nhập = 0)", () => {
+  it("giá vốn hàng trả = SL × giá nhập: TS == finance_pnl.returns_cogs == 277.000 (H3 tự sinh 1 thùng P3 72.000 — Chờ xử lý vẫn trừ; R1 1 thùng P1 160.000, 2 lon đổi không tính; R4 5 lon P5 45.000)", () => {
     const giaVonTra = ban.dong.filter((l) => l.loai < 0).reduce((s, l) => s + l.giaVon, 0)
-    expect(giaVonTra).toBe(227000)
+    expect(giaVonTra).toBe(277000)
     expect(giaVonTra).toBe(Number(so!.pnl.returns_cogs))
+    const traSp = (k: string) => ban.dong.filter((l) => l.loai < 0 && l.sp === id(k)).reduce((s, l) => s + l.giaVon, 0)
+    expect(traSp("P1")).toBe(160000)
+    expect(traSp("P3")).toBe(72000)
+    expect(traSp("P5")).toBe(45000)
   })
 
-  it("giá vốn bán P1 / P3 (không có phiếu đảo trong kỳ): 8 lon × 7.000 = 56.000; 120 chai × 3.000 = 360.000", () => {
+  it("giá vốn bán = SL × giá nhập ĐÚNG đơn vị: P1 8 lon × 6.667 (thùng 160.000 / 24 — bảng giá nhập trước ô Giá vốn 7.000); P3 5 thùng × 72.000 (chai 3.000 × 24); P5 31 lon × 9.000 (ô Giá vốn)", () => {
     const g = gomBan(ban.dong.filter((l) => l.loai > 0), (l) => l.sp)
-    expect(g.get(id("P1"))!.cost).toBe(56000)
+    expect(g.get(id("P1"))!.cost).toBe(53336)
     expect(g.get(id("P3"))!.cost).toBe(360000)
+    expect(g.get(id("P5"))!.cost).toBe(279000)
+  })
+
+  it("giá vốn thuần + lãi gộp kỳ K: TS == finance_pnl — bán 692.336 − trả 277.000 = 415.336; lãi 605.000 − 415.336 = 189.664", () => {
+    const t = congBan(ban.dong)
+    expect(t.cost).toBe(415336)
+    expect(t.cost).toBe(Number(so!.pnl.cogs))
+    expect(t.gp).toBe(189664)
+    expect(t.gp).toBe(Number(so!.pnl.revenue) - Number(so!.pnl.cogs))
+  })
+
+  it("kỳ P (H1: 2 thùng P1 đúng giá thùng 160.000 + 10 lon × 6.667): TS == finance_pnl.cogs == 386.670, không hàng trả", () => {
+    const t = congBan(banP.dong)
+    expect(t.cost).toBe(386670)
+    expect(t.cost).toBe(Number(so!.pnl_P.cogs))
+    expect(Number(so!.pnl_P.returns_cogs)).toBe(0)
+    expect(t.net).toBe(Number(so!.pnl_P.revenue))
   })
 
   it("theo NV: A = 205.000, B = 400.000; Σ NV = thuần", () => {

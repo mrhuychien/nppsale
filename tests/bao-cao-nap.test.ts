@@ -6,8 +6,12 @@ import { tinhXnt, tinhTon, type BienDong } from "@/lib/bao-cao/nap-kho"
 import { congBan, gomBan, danhMucRong } from "@/lib/bao-cao/cong"
 
 const dm = danhMucRong()
-dm.sp.set("sua", { ten: "Sữa", sku: "S", thuongHieu: "", ncc: "", donViCoSo: "hộp", donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }] })
-dm.sp.set("mi", { ten: "Mì", sku: "M", thuongHieu: "", ncc: "", donViCoSo: "gói", donViLon: null, donVi: [] })
+// Giá vốn = giá nhập (chủ nhà 10/12/2026): Sữa có bảng giá nhập 20đ / hộp; Mì chưa có → "Giá vốn" ở sản phẩm 30đ / gói.
+dm.sp.set("sua", {
+  ten: "Sữa", sku: "S", thuongHieu: "", ncc: "", donViCoSo: "hộp", donViLon: { ten: "thùng", heSo: 24 }, donVi: [{ ten: "thùng", heSo: 24 }],
+  giaNhap: [{ unit_name: "hộp", price: 20 }], giaVonMacDinh: 15,
+})
+dm.sp.set("mi", { ten: "Mì", sku: "M", thuongHieu: "", ncc: "", donViCoSo: "gói", donViLon: null, donVi: [], giaVonMacDinh: 30 })
 dm.khach.set("k1", { ten: "Cô Ba", nhom: "", kenh: "A", tinh: "", nv: "n1", hanMuc: 1000, hanNo: 7 })
 
 const hd = (o: Record<string, unknown>) => ({ id: "h1", invoice_code: "HD1", invoice_date: "2026-09-10", order_id: "o1", status: "posted", total: 1100, subtotal: 1000, vat: 100, customer_id: "k1", sales_user_id: "n1", ...o })
@@ -22,8 +26,6 @@ describe("dòng bán: tiền dòng phân bổ để khớp tổng hoá đơn (do
     ],
     tra: [{ id: "r1", status: "completed", customer_id: "k1", credit_note_amount: -300, created_at: "2026-09-12", sales_user_id: null, invoice_id: "h1", ma: "TH1", lyDo: "Hỏng" }],
     dongTra: [{ return_id: "r1", product_id: "sua", unit_name: "hộp", quantity: 2, line_total: 100 }],
-    giaVonCoSo: new Map([["sua", 20], ["mi", 30]]),
-    giaVonTra: new Map([["r1", { total: 40, byProduct: new Map([["sua", 40]]) }]]),
     nvTra: new Map([["r1", "n1"]]),
     dm,
   })
@@ -41,13 +43,13 @@ describe("dòng bán: tiền dòng phân bổ để khớp tổng hoá đơn (do
     expect(m.get("sua")!.qty).toBe(24)
     expect(m.get("sua")!.rqty).toBe(2)
   })
-  it("giá vốn: bán = SL cơ sở × giá vốn cơ sở; trả = giá vốn đã nhập lại kho", () => {
+  it("giá vốn = SL × giá nhập đúng đơn vị (bảng giá nhập → \"Giá vốn\" ở sản phẩm); hàng trả cũng thế, hàng đổi bỏ", () => {
     const t = congBan(out.dong)
     expect(t.cost).toBe(24 * 20 + 10 * 30 - 40)
     expect(out.phieuTra[0]).toMatchObject({ ma: "TH1", tien: 300, nv: "n1", loai: "Tự lập" })
   })
   it("hoá đơn không có dòng vẫn vào doanh thu (một dòng không rõ mặt hàng)", () => {
-    const x = dungDongBan({ hoaDon: [hd({ id: "h9" })], dongHd: [], tra: [], dongTra: [], giaVonCoSo: new Map(), giaVonTra: new Map(), nvTra: new Map(), dm })
+    const x = dungDongBan({ hoaDon: [hd({ id: "h9" })], dongHd: [], tra: [], dongTra: [], nvTra: new Map(), dm })
     expect(congBan(x.dong).rev).toBe(1100)
     expect(x.dong[0].sp).toBe("")
   })

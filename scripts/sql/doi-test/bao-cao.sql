@@ -1,7 +1,7 @@
 -- ====================================================================
 -- ĐỘI TEST "BÁO CÁO" — bộ chống lỗi lâu dài cho số liệu doanh thu / doanh số thuần / công nợ ở
 -- MÁY CHỦ: dashboard_summary, dashboard_top_customers, dashboard_channel_revenue (mig 126/192),
--- finance_pnl (doanh thu thuần + giá vốn hàng trả), bao_cao_so_ban / bao_cao_cong_no /
+-- finance_pnl (doanh thu thuần + giá vốn = giá nhập, mig 266), bao_cao_so_ban / bao_cao_cong_no /
 -- bao_cao_ton_kho (mig 204/218), đối soát doanh số ↔ công nợ theo NV, quyền theo vai.
 --
 -- Luật (CLAUDE.md §1):
@@ -9,6 +9,7 @@
 --   · Doanh số THUẦN = đi − trả; trả theo returns.revenue_date (tự sinh = ngày HĐ kể cả Chờ xử lý;
 --     tự lập = ngày hoàn thành), tiền credit_note_amount (hàng đổi không tính).
 --   · Huỷ HĐ = không còn doanh thu; Sửa HĐ = chỉ tờ mới tính.
+--   · Giá vốn = SL × GIÁ NHẬP đúng đơn vị dòng (chủ nhà 10/12/2026, mig 266): bán theo ngày HĐ, trả theo ngày trừ doanh số.
 --   · Công nợ = Σ(amount − paid) phiếu chưa 'paid', KHÔNG kẹp 0 (dư có âm).
 --   · Báo cáo theo NV khớp công nợ NV (scripts/sql/doi-soat-doanh-so-cong-no-nv.sql).
 --
@@ -206,11 +207,15 @@ DO $t$ DECLARE p record; T date := pg_temp.hn(); BEGIN
     format('rev %s gross %s ret %s n %s', p.revenue, p.revenue_gross, p.returns_value, p.order_count));
   PERFORM pg_temp.ghi('D2', 'P&L = dashboard_summary cùng kỳ (không có chứng từ sau T): 605.000',
     p.revenue = (pg_temp.ds()->>'period_revenue')::numeric, format('%s vs %s', p.revenue, pg_temp.ds()->>'period_revenue'));
-  PERFORM pg_temp.ghi('D3', 'giá vốn hàng trả đã nhập kho hôm nay: R1 (24 lon + 2 lon đổi) 182.000 + R4 45.000 = 227.000; R3 đã đảo không tính',
-    p.returns_cogs = 227000, format('%s', p.returns_cogs));
+  PERFORM pg_temp.ghi('D3', 'giá vốn hàng trả = SL × giá nhập: H3 tự sinh 1 thùng P3 72.000 (Chờ xử lý — trừ ngày HĐ) + R1 1 thùng P1 160.000 (2 lon đổi không tính) + R4 5 lon P5 45.000 = 277.000; R2 nháp / R3 đã huỷ không tính',
+    p.returns_cogs = 277000, format('%s', p.returns_cogs));
+  PERFORM pg_temp.ghi('D5', 'giá vốn thuần kỳ K = bán (H2 270.000 + H3 360.000 + H5 tờ mới 8 lon × 6.667 + H6 9.000 = 692.336) − trả 277.000 = 415.336; H4 huỷ / tờ cũ H5 không tính',
+    p.cogs = 415336, format('%s', p.cogs));
   SELECT * INTO p FROM finance_pnl(T - 40, T - 30);
   PERFORM pg_temp.ghi('D4', 'P&L kỳ P: thuần 585.000, trả 0 (R1 trừ vào kỳ hoàn thành)', p.revenue = 585000 AND p.returns_value = 0,
     format('rev %s ret %s', p.revenue, p.returns_value));
+  PERFORM pg_temp.ghi('D6', 'P&L kỳ P: giá vốn H1 = 2 thùng P1 × 160.000 (đúng giá thùng) + 10 lon × 6.667 = 386.670, giá vốn trả 0',
+    p.cogs = 386670 AND p.returns_cogs = 0, format('cogs %s returns_cogs %s', p.cogs, p.returns_cogs));
 EXCEPTION WHEN OTHERS THEN PERFORM pg_temp.ghi('D', 'NỔ', false, SQLERRM);
 END $t$;
 

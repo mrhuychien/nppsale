@@ -12,7 +12,9 @@ import { dangNhap, FAKE, nhatKy } from "./helpers"
  *   không ghi NV, không gắn HĐ → đoán theo HĐ gần nhất của khách; hai HĐ cùng ngày thì HĐ đứng trước theo thứ tự của cách cũ
  *   (ngày giảm dần, rồi id) — HD-ML-A. Hàm máy chủ không xếp: chưa xếp lại thì phiếu trả rơi sang NV B ở tab Nhân viên.
  *   HD-ML-A có dòng HÀNG ĐỔI (không phải hàng bán). Phiếu xuất: SE-ML-1 (hàng bán) · SE-ML-HUY (của HĐ đã huỷ) · SE-ML-DAO
- *   ("Đảo phiếu trả …") — hai phiếu sau không vào giá vốn.
+ *   ("Đảo phiếu trả …") — tab Xuất nhập tồn đọc chúng; giá vốn thì KHÔNG (từ 10/12/2026 giá vốn = SL × giá nhập của dòng —
+ *   chủ nhà: "lấy luôn giá bán - giá nhập"). Giá nhập: bảng giá nhập thùng 300.000 (hộp = 300.000 / 24 = 12.500); ô Giá vốn
+ *   15.000 / hộp đứng sau bảng giá nhập.
  */
 const ORG = "00000000-0000-4000-8000-0000000000a1"
 const OWNER = "00000000-0000-4000-8000-0000000000b1"
@@ -46,13 +48,14 @@ const dongKho = (id: string, entry: string, q: number, gia: number) => ({
 
 test.beforeAll(async () => {
   await them("products", [{
-    id: SP, org_id: ORG, sku: "ML1", name: "Sữa một lượt", brand: "Hiệu Một Lượt", base_unit: "hộp", sell_price: 20000, status: "active",
-    primary_supplier_id: null, units: [{ unit_name: "thùng", conversion: 24 }],
+    id: SP, org_id: ORG, sku: "ML1", name: "Sữa một lượt", brand: "Hiệu Một Lượt", base_unit: "hộp", sell_price: 20000, cost_price: 15000,
+    status: "active", primary_supplier_id: null, units: [{ unit_name: "thùng", conversion: 24 }],
     price_lists: [
       { id: "pl-ml-t", product_id: SP, unit_name: "thùng", group_id: null, price: 450000 },
       { id: "pl-ml-h", product_id: SP, unit_name: "hộp", group_id: null, price: 20000 },
     ],
   }])
+  await them("purchase_price_lists", [{ id: "gn-ml-t", org_id: ORG, product_id: SP, unit_name: "thùng", price: 300000 }])
   await them("customers", [{ id: KH, org_id: ORG, store_name: "Khách Một Lượt", group_id: null, channel: null, payment_terms: "COD", credit_limit: 0, status: "active" }])
   await them("users", [
     { id: NV_A, org_id: ORG, full_name: "NV Một Lượt A", role: "sales", is_active: true, created_at: "2026-09-01T00:00:00Z" },
@@ -101,6 +104,7 @@ test.afterAll(async () => {
   for (const id of IDS.hd) await xoa("sales_invoices", "id", id)
   for (const id of [NV_A, NV_B]) await xoa("users", "id", id)
   await xoa("customers", "id", KH)
+  await xoa("purchase_price_lists", "id", "gn-ml-t")
   await xoa("products", "id", SP)
 })
 
@@ -200,20 +204,23 @@ test("Bán hàng › Nhân viên: phiếu trả cũ (không ghi NV, không gắn
   await expect(page.locator("tr", { hasText: "NV Một Lượt B" })).not.toContainText("168.000")
 })
 
-test("Bán hàng › Lợi nhuận: KHÔNG đọc phiếu xuất (giá vốn = dòng HĐ × bình quân của hàm); phiếu của HĐ huỷ / phiếu đảo không vào", async ({ page }) => {
-  // Chủ nhà 10/12/2026 ("hôm lại rất nhiều, hôm lỗ"): bỏ lượt đọc phiếu xuất theo ngày ghi sổ khi mở tab Lợi nhuận.
+test("Bán hàng › Lợi nhuận: giá vốn = SL × giá nhập (KHÔNG đọc phiếu kho); hàng đổi, HĐ huỷ không vào", async ({ page }) => {
+  // Chủ nhà 10/12/2026: "Lợi nhuận ko cần phức tạp vậy, lấy luôn giá bán - giá nhập" (trước đó: "hôm lại rất nhiều, hôm lỗ").
   await dangNhap(page)
   const truoc = (await nhatKy()).length
   await page.goto("/reports/sales")
   await chup(page, "29/09/2026")
   await chonTab(page, "Lợi nhuận")
   await chup(page, "29/09/2026")
-  const kho = (await nhatKy()).slice(truoc).filter((c) => c.path === "/rest/v1/stock_entry_lines" || c.path === "/rest/v1/stock_entries")
+  const cau = (await nhatKy()).slice(truoc)
+  const kho = cau.filter((c) => c.path === "/rest/v1/stock_entry_lines" || c.path === "/rest/v1/stock_entries")
   expect(kho.map((c) => `${c.path}?${c.query ?? ""}`)).toEqual([])
-  // 29/09: DT thuần 210.000 + 920.000 − 42.000 = 1.088.000; giá vốn (10 + 48 hộp) × 15.000 − hàng trả nhập lại 30.000 = 840.000
-  // (phiếu của HĐ huỷ 5 hộp, phiếu "Đảo phiếu trả" 7 hộp giá 0 không kéo bình quân xuống).
+  expect(cau.some((c) => c.path === "/rest/v1/purchase_price_lists")).toBe(true)
+  // 29/09: DT thuần 210.000 + 920.000 − 42.000 = 1.088.000; giá vốn = HD-ML-B 10 hộp × 12.500 + HD-ML-A 2 thùng × 300.000 −
+  // trả 2 hộp × 12.500 = 700.000 → lãi 388.000. (Ô Giá vốn đứng trước bảng giá nhập / bình quân phiếu xuất: 840.000 → 248.000.)
   const dong = page.locator("tr", { hasText: "29/09/2026" })
   await expect(dong).toContainText("1.088.000")
-  await expect(dong).toContainText("840.000")
-  await expect(dong).toContainText("248.000")
+  await expect(dong).toContainText("700.000")
+  await expect(dong).toContainText("388.000")
+  await expect(dong).not.toContainText("248.000")
 })

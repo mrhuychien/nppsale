@@ -29,6 +29,10 @@ END $f$;
 CREATE FUNCTION pg_temp.ra() RETURNS void LANGUAGE plpgsql AS $f$
 BEGIN EXECUTE 'RESET ROLE'; END $f$;
 
+-- Sổ đã chạy mig 264 (thêm tham số p_nv): bỏ bản 264 TRONG giao dịch này (ROLLBACK) để thử đúng bản 253 — để lại là hai hàm
+-- trùng tên, gọi 3 tham số báo "function khach_thieu_anh(unknown, integer, integer) is not unique".
+DROP FUNCTION IF EXISTS public.khach_thieu_anh(text, integer, integer, text);
+DROP FUNCTION IF EXISTS public.khach_cho_duyet_anh(integer, integer, text);
 \o /dev/null
 \ir ../../supabase/migrations/253_khach_thieu_anh_rpc.sql
 \ir ../../supabase/migrations/253_khach_thieu_anh_rpc.sql

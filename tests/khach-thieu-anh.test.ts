@@ -197,24 +197,40 @@ describe("mig 253 — hai RPC lọc + đếm + phân trang trên máy chủ, RLS
   })
 })
 
-/** Bộ thử SQL chạy thật trên Postgres thử (dưới safeupdate) nếu có — máy CI không có thì bỏ qua. */
-function chayBoThu(tep: string): string | null {
+const KET_NOI = ["-h", process.env.PG_THU_HOST || "/tmp/pgtest", "-p", process.env.PG_THU_PORT || "55432", "-U", "postgres",
+  "-d", process.env.PG_THU_DB || "npp_tong"]
+/**
+ * ⚠ CHỈ BỎ QUA KHI MÁY KHÔNG CÓ POSTGRES THỬ. Bộ thử chạy hỏng phải ĐỎ — bản cũ gộp hai ca vào một `null` nên từ khi có mig
+ *   264 (hàm 4 tham số), bộ thử ném "khach_thieu_anh(unknown, integer, integer) is not unique" mà bài vẫn lặng lẽ bỏ qua.
+ */
+function coPgThu(): boolean {
   try {
-    return execFileSync(
-      "psql",
-      ["-h", process.env.PG_THU_HOST || "/tmp/pgtest", "-p", process.env.PG_THU_PORT || "55432", "-U", "postgres",
-        "-d", process.env.PG_THU_DB || "npp_tong", "-q", "-At", "-f", resolve(__dirname, "..", tep)],
-      { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000, env: { ...process.env, PGOPTIONS: "-c session_preload_libraries=safeupdate" } }
-    )
+    execFileSync("psql", [...KET_NOI, "-At", "-c", "select 1"], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 20000 })
+    return true
   } catch {
-    return null
+    return false
   }
 }
-const BO_THU = chayBoThu("scripts/sql/thu-253-khach-thieu-anh.sql")
-describe.skipIf(!BO_THU)("mig 253 trên Postgres thử", () => {
+/** Bộ thử SQL chạy thật trên Postgres thử (dưới safeupdate). */
+function chayBoThu(tep: string): { ok: boolean; out: string } {
+  try {
+    const out = execFileSync("psql", [...KET_NOI, "-q", "-At", "-f", resolve(__dirname, "..", tep)], {
+      encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000,
+      env: { ...process.env, PGOPTIONS: "-c session_preload_libraries=safeupdate" },
+    })
+    return { ok: true, out }
+  } catch (e) {
+    const x = e as { stdout?: string; stderr?: string; message?: string }
+    return { ok: false, out: `${x.stdout ?? ""}\n${x.stderr ?? x.message ?? ""}` }
+  }
+}
+const PG_THU = coPgThu()
+const BO_THU = PG_THU ? chayBoThu("scripts/sql/thu-253-khach-thieu-anh.sql") : null
+describe.skipIf(!PG_THU)("mig 253 trên Postgres thử", () => {
   it("9/9 bước đạt (lọc ba tab, phân trang không lặp không sót, chờ duyệt, NVBH chỉ khách mình, INVOKER + quyền gọi)", () => {
-    const dong = BO_THU!.trim().split("\n")
-    expect(dong.filter((d) => d.includes("|SAI|")), BO_THU!).toEqual([])
+    expect(BO_THU!.ok, `bộ thử chạy hỏng (migration ném lỗi?):\n${BO_THU!.out}`).toBe(true)
+    const dong = BO_THU!.out.trim().split("\n")
+    expect(dong.filter((d) => d.includes("|SAI|")), BO_THU!.out).toEqual([])
     expect(dong.at(-1)).toBe("9|9|0")
   })
 })

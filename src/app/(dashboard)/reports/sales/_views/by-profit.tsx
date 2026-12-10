@@ -1,4 +1,4 @@
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatInt } from "@/lib/utils"
 import { ReportTable, TotalsRow } from "@/components/analytics/report-table"
 
 export interface ProfitByDayRow {
@@ -6,10 +6,47 @@ export interface ProfitByDayRow {
   label: string
   /** Doanh thu THUẦN = hóa đơn − hàng trả (chủ nhà 25/09/2026, mig 192). */
   revenue: number
-  /** Giá vốn THUẦN = giá vốn xuất − giá vốn hàng trả đã nhập lại kho. */
+  /** Giá vốn THUẦN = giá vốn hàng bán (dòng HĐ theo ngày HĐ × bình quân kỳ) − giá vốn hàng trả đã nhập lại kho. */
   cogs: number
   profit: number
   margin: number
+}
+
+/** Số mã hiện tên trong dải báo — còn lại gộp "… và N mã khác" (Xuất Excel / Báo cáo tổng hợp có đủ). */
+const SO_MA_HIEN = 5
+
+/** Dải báo mã hàng chưa có giá vốn của kỳ — lợi nhuận của chúng đang tính giá vốn 0 (như Báo cáo tổng hợp). */
+export function ThieuGiaVonNotice({
+  items,
+}: {
+  items: ReadonlyArray<{ id: string; label: string; tien: number; sl: number; donVi: string }>
+}) {
+  if (!items.length) return null
+  const tong = items.reduce((s, x) => s + x.tien, 0)
+  return (
+    <div
+      data-testid="ln-thieu-gia-von"
+      className="mb-3 rounded-xl border border-warning/40 bg-warning-container px-4 py-3 text-sm text-on-warning-container"
+    >
+      <p className="font-semibold">
+        {items.length} mã hàng chưa có giá vốn trong kỳ — lợi nhuận đang tính giá vốn 0 (doanh thu {formatCurrency(tong)})
+      </p>
+      <ul className="mt-1 space-y-0.5">
+        {items.slice(0, SO_MA_HIEN).map((x) => (
+          <li key={x.id} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate">
+              {x.label} · bán {formatInt(x.sl)} {x.donVi}
+            </span>
+            <span className="shrink-0 tabular-nums">{formatCurrency(x.tien)}</span>
+          </li>
+        ))}
+      </ul>
+      {items.length > SO_MA_HIEN && <p className="mt-0.5 text-xs">… và {items.length - SO_MA_HIEN} mã khác</p>}
+      <p className="mt-1 text-xs">
+        Thường do bán khi phiếu nhập chưa hoàn thành (kho chưa có hàng) hoặc lô nhập giá 0 — kiểm phiếu nhập của các mã này.
+      </p>
+    </div>
+  )
 }
 
 export function ProfitByTimeView({ rows }: { rows: ProfitByDayRow[] }) {

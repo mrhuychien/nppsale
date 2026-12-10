@@ -37,6 +37,39 @@ Chủ nhà chốt 24/09/2026: *"làm tiếp phần doanh thu tính theo hoá đ�
   (`src/lib/analytics/net-revenue.ts`). Lãi gộp = doanh thu thuần − (giá vốn − giá vốn hàng trả đã nhập kho).
   Tiền của một hóa đơn trong danh sách là **số còn lại** sau hàng trả.
 
+### Lợi nhuận theo ngày: giá vốn theo NGÀY HĐ, bình quân trên phần CÓ giá
+Chủ nhà 10/12/2026 (Excel Báo cáo › Bán hàng › Lợi nhuận tháng 11 — biên các tuần 31% / 30% / 60% / 53%, các ngày từ −428% tới
+90%): *"Kiểm tra lại Báo cáo > Bán hàng> Mối quan tâm: Lợi nhuận, cảm giác tính sai bét, hôm lại rất nhiều, hôm lỗ."*
+- Tab Lợi nhuận của `/reports/sales` (có lọc hay không): giá vốn xuất = **dòng HĐ (bỏ hàng đổi, qua lọc) × giá vốn bình quân cơ sở
+  của kỳ, đặt vào `invoice_date`** (`giaVonXuatTheoNgayHd`, `src/lib/analytics/loi-nhuan-ngay.ts`), trừ giá vốn hàng trả đã nhập lại
+  (`giaVonTraCuaPhieu`, ngày trừ doanh số). Cùng luật Báo cáo tổng hợp (`dungDongBan`) và tab Nhân viên. Bản cũ (khi không lọc)
+  lấy giá trị PHIẾU XUẤT theo NGÀY GHI SỔ PHIẾU, sai ba chỗ:
+  · Sửa HĐ giữ ngày tờ cũ nhưng phiếu xuất mới ghi lúc sửa; HĐ lùi ngày cũng vậy → hôm có HĐ lãi ~100%, hôm ghi phiếu thì lỗ.
+  · Phiếu xuất trả NCC (`Xuất kho trả NCC — phiếu …`) bị tính là giá vốn bán hàng.
+  · Phiếu xuất kho lẻ (`issue_reason`) cũng bị tính là giá vốn bán hàng.
+  Tab không đọc dòng phiếu xuất nữa — đừng quay lại `vnDateOf(posted_at)` / `giaTriDongKho`.
+- **Bình quân trên phần CÓ giá** (mig 265):
+  · Lỗi cũ: khi bật bán vượt tồn (`allow_oversell`), `post_stock_export` (mig 138) để dòng không lấy được lô nào ở **lô trống + giá
+    0** (giá vốn chưa từng ghi). Bình quân cũ Σ tiền / Σ SL cộng SL ấy vào mẫu nên giá bị pha loãng.
+  · Nay dòng `dongXuatChuaCoGia` (lô null **và** giá 0) bị bỏ khỏi cả tử lẫn mẫu (`giaVonBinhQuanCoSo`). Dòng lấy từ lô giá 0 (có lô)
+    vẫn tính.
+  · Câu đọc dòng kho phải có `batch_id` (`COT_DONG_KHO`).
+  · `bao_cao_so_ban` trả thêm `gv[].sl_gia` và `tuMotLuot` chia cho nó. Sổ chưa chạy 265 thì chia Σ SL như cũ.
+  · Sổ giả e2e (`baoCaoSoBan`, `e2e/fixture.mjs`) cộng `sl_gia` cùng luật.
+  · Bình quân ở Báo cáo tổng hợp / Nhân viên / Bán hàng / Khách hàng đổi theo.
+- Mã hàng bán trong kỳ có bình quân = 0 (cả kỳ không có dòng xuất có giá) → khung vàng "N mã hàng chưa có giá vốn trong kỳ — lợi
+  nhuận đang tính giá vốn 0" (`ThieuGiaVonNotice`, `maThieuGiaVonKy`; tiền theo tờ gốc).
+- ⚠ Còn tính theo giá trị phiếu xuất (`giaVonXuat` / `giaVonTheoSp` / `fetchCogsForRange().cogs`, gồm cả xuất trả NCC và dòng bán
+  vượt tồn giá 0): Tài chính, Phân tích › Tổng quan / Chi phí – lợi nhuận, Hàng hoá › Lợi nhuận, Cuối ngày. Tab Lợi nhuận không còn
+  khớp các màn ấy — đã báo chủ nhà, chờ chốt.
+- ⚠ Hàng đổi lệch từ trước: giá vốn hàng trả nhập lại gồm cả hàng đổi về, còn dòng đổi xuất đi thì không tính giá vốn.
+- Khám sổ thật (chỉ đọc, MỘT câu): `supabase/diagnostics/kham_loi_nhuan_ngay.sql`. Câu này so cách cũ / mới theo từng ngày và đếm
+  các nguồn lệch: HĐ xuất kho khác ngày HĐ, dòng bán vượt tồn chưa giá (kèm ước giá vốn thiếu), lô giá 0, phiếu nhập hoàn thành muộn,
+  phiếu xuất không phải bán. Tự đổi sang giờ VN, vì SQL Editor chạy múi giờ UTC.
+- Bộ thử: `scripts/sql/thu-265-gia-von-binh-quan-co-gia.sql`, `scripts/sql/thu-kham-loi-nhuan-ngay.sql` (có mép kỳ theo giờ VN),
+  `tests/loi-nhuan-theo-ngay-hd.test.ts`, `tests/kham-loi-nhuan-ngay.test.ts`, `e2e/loi-nhuan-theo-ngay-hd.spec.ts` (thử cả đường
+  một lượt lẫn đường đọc từng bảng).
+
 ### Chênh lệch giá của nhân viên
 Chủ nhà chốt lại 01/10/2026 (thay luật "giá lúc bán" của mig 218): *"hiện tại chỉ có 1 giá bán ra. Cách
 tính chênh lệch: Hàng đi: lấy số liệu trên hóa đơn. Giá trên hóa đơn so với giá trên bảng giá (lưu ý phải
@@ -842,6 +875,10 @@ Chủ nhà 23/11/2026 (Ghé thăm "Chị Nga 81": check-in 20.916420, 106.341170
   e2e sẽ do tao chỉ định"*). Không tự chạy đủ bộ, kể cả trước khi push lên main.
 - Mỗi sửa lỗi có test; thử phá (mutation) để chắc test bắt được lỗi.
 - Không thêm thư viện mới.
+- Máy có Chromium khác bản mà `@playwright/test` của repo cần (lỗi "Executable doesn't exist … chromium_headless_shell-NNNN"; máy
+  cloud để sẵn ở `/opt/pw-browsers/chromium`): chạy qua một config bọc NGOÀI repo. Config ấy nhập `playwright.config.ts` rồi đặt
+  `use.launchOptions.executablePath`, `testDir` tuyệt đối và `webServer.cwd` về gốc repo. Đừng sửa config của repo, đừng cài lại
+  Playwright.
 
 ## 5. Bảo mật
 - **Không bao giờ xin hay nhận khoá / mật khẩu / token qua chat** (chủ nhà: *"đừng đưa khoá cho

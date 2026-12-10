@@ -363,9 +363,11 @@ function baoCaoSoBan({ p_tu, p_den }, { db }) {
   const gv = new Map()
   for (const l of db.stock_entry_lines || []) {
     if (!xuat.has(l.entry_id)) continue
-    const g = gv.get(l.product_id) || { product_id: l.product_id, sl: 0, tien: 0 }
+    const g = gv.get(l.product_id) || { product_id: l.product_id, sl: 0, tien: 0, sl_gia: 0 }
     g.sl += slKho(l)
     g.tien += slKho(l) * Number(l.unit_cost || 0)
+    /* (mig 265) SL phần CÓ giá vốn: bỏ dòng bán vượt tồn không lấy được lô nào (lô null + giá 0) — như dongXuatChuaCoGia. */
+    if (!(l.batch_id == null && !Number(l.unit_cost || 0))) g.sl_gia += slKho(l)
     gv.set(l.product_id, g)
   }
   const gvTra = []

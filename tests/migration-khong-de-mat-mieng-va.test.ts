@@ -175,6 +175,32 @@ const DAU_HIEU: Record<string, Array<{ chuoi: string; vi_sao: string }>> = {
       vi_sao: "mig 142 — hai người bấm Hoàn thành cùng lúc mà không khoá là hai phiếu nhập mang cùng một mã",
     },
   ],
+  /**
+   * ⚠ `bao_cao_so_ban` chỉ bị mig 256 NHẮC TÊN trong câu tóm tắt cuối (`pg_get_functiondef` soi đã bỏ `dong_don`), không vá
+   *   chuỗi. Mig 265 viết lại cả hàm (thêm `sl_gia` — chủ nhà 10/12/2026), chép từ bản 256 ĐANG CHẠY; những thứ phải giữ:
+   */
+  bao_cao_so_ban: [
+    {
+      chuoi: "SET jit = off",
+      vi_sao:
+        "mig 256 — bật JIT thì mỗi lần gọi ngồi biên dịch ~3 giây (sổ thử: bật 3,4–4,1 s, tắt 0,3–0,6 s) — Báo cáo Bán " +
+        "hàng quá 10 giây (chủ nhà 29/10/2026)",
+    },
+    {
+      chuoi: "NOT LIKE 'Đảo phiếu trả %'",
+      vi_sao: "mig 228 — mất nó là giá vốn kỳ cộng cả phiếu đảo của phiếu trả đã huỷ (hàng chưa từng bán)",
+    },
+    {
+      chuoi: "si.status = 'cancelled'",
+      vi_sao: "mig 228 — mất nó là giá vốn kỳ cộng phiếu xuất của HĐ đã huỷ (hàng đã quay về kho)",
+    },
+    {
+      chuoi: "'sl_gia'",
+      vi_sao:
+        "mig 265 — SL phần CÓ giá vốn; mất nó là bình quân bị pha loãng bởi dòng bán vượt tồn chưa có giá (lô trống, " +
+        "giá 0) — lợi nhuận ngày lệch (chủ nhà 10/12/2026: \"hôm lại rất nhiều, hôm lỗ\")",
+    },
+  ],
   post_invoice: [
     {
       chuoi: "reissue_of",

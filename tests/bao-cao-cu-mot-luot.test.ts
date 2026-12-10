@@ -124,17 +124,20 @@ describe("8 báo cáo cũ: một lượt CÙNG ĐỢT với danh mục; sổ ch�
 })
 
 describe("chỉ tính / chỉ đọc phần đang xem", () => {
-  it("Bán hàng: 5 bảng chỉ tính khi đang xem; giá vốn THEO NGÀY (tab Lợi nhuận, không lọc) đọc khi mở tab, kết quả kỳ cũ bị bỏ", () => {
+  it("Bán hàng: 5 bảng chỉ tính khi đang xem; tab Lợi nhuận KHÔNG đọc dòng phiếu xuất (giá vốn = dòng HĐ × bình quân của hàm)", () => {
     const s = boChuThich(doc(`${R}/sales/page.tsx`))
     for (const v of ["time", "profit", "discount", "returns", "employee"]) expect(s).toContain(`if (variant !== "${v}") return []`)
-    expect(s).toMatch(/const canGiaVonNgay =\s*!loading && !loadError && stockLines === null && variant === "profit" &&/)
-    expect(s).toContain("fetchCogsForRange(supabase, user.org_id, range)")
-    expect(s).toMatch(/let bo = false[\s\S]*?if \(bo\) return\s*setStockLines\(cogsRes\.lines\)[\s\S]*?return \(\) => \{\s*bo = true/)
-    expect(s).toContain(') : loading || (variant === "profit" && !dangLoc && stockLines === null) ? (')
-    // Nhánh một lượt để trống dòng phiếu xuất (đọc khi cần), không đọc thêm bảng nào.
+    // Chủ nhà 10/12/2026 ("hôm lại rất nhiều, hôm lỗ"): bỏ lượt đọc phiếu xuất theo ngày ghi sổ khi mở tab Lợi nhuận.
+    expect(s).not.toContain("canGiaVonNgay")
+    expect(s).not.toMatch(/vnDateOf\(|giaTriDongKho\(/)
+    // fetchCogsForRange chỉ còn ở đường đọc từng bảng (sổ chưa có hàm một lượt) — đúng một chỗ, trong load.
+    expect(s.match(/fetchCogsForRange\(/g)).toHaveLength(1)
+    expect(thanLoad(s)).toContain("fetchCogsForRange(supabase, orgId, range)")
+    expect(s).toContain(") : loading ? (")
+    // Nhánh một lượt: không đọc thêm bảng nào, giá vốn bình quân lấy của hàm.
     const than = thanLoad(s)
     const nhanh = than.slice(than.indexOf("if (mot) {"), than.indexOf("return\n", than.indexOf("if (mot) {")))
-    expect(nhanh).toContain("setStockLines(null)")
+    expect(nhanh).toContain("setStockLines([])")
     expect(nhanh).toContain("setGiaVonMotLuot(mot.giaVonCoSo)")
     expect(nhanh).not.toMatch(/fetch\w+\(/)
   })

@@ -198,7 +198,8 @@ interface SoBanMotLuot {
     credit_with_invoice: boolean | null; ma: string | null
   }[]
   dong_tra: ReturnLineRow[]
-  gv: { product_id: string; sl: number; tien: number }[]
+  /** `sl_gia` (mig 265): SL của phần CÓ giá vốn — sổ chưa chạy 265 thì không có. */
+  gv: { product_id: string; sl: number; tien: number; sl_gia?: number | null }[]
   gv_tra: { return_id: string; product_id: string; tien: number }[]
 }
 
@@ -237,8 +238,14 @@ export function tuMotLuot(x: SoBanMotLuot): SoBanTho {
     }))
     .sort((a, b) => soMa(a.id, b.id))
   const traThem = new Map(x.tra.map((r) => [r.id, { ma: r.ma || undefined, lyDo: r.reason || "", tuSinh: !!r.credit_with_invoice }]))
-  // Như giaVonBinhQuanCoSo: Σ giá trị / Σ SL cơ sở của phiếu xuất trong kỳ.
-  const giaVonCoSo = new Map(x.gv.map((g) => [g.product_id, Number(g.sl) > 0 ? Number(g.tien) / Number(g.sl) : 0]))
+  /* Như giaVonBinhQuanCoSo: Σ giá trị / Σ SL cơ sở của phiếu xuất trong kỳ — mẫu là SL phần CÓ GIÁ (`sl_gia`, mig 265: bỏ dòng
+     bán vượt tồn không lấy được lô nào — `dongXuatChuaCoGia`). Sổ chưa chạy 265 (không có `sl_gia`) thì như cũ: Σ SL mọi dòng. */
+  const giaVonCoSo = new Map(
+    x.gv.map((g) => {
+      const sl = g.sl_gia != null ? Number(g.sl_gia) : Number(g.sl)
+      return [g.product_id, sl > 0 ? Number(g.tien) / sl : 0]
+    })
+  )
   const giaVonTra = new Map<string, { total: number; byProduct: Map<string, number> }>()
   for (const g of x.gv_tra) {
     const o = giaVonTra.get(g.return_id) ?? { total: 0, byProduct: new Map<string, number>() }

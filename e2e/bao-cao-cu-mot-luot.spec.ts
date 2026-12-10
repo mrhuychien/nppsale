@@ -166,7 +166,7 @@ async function chupMan(page: Page, duong: string, buoc: Buoc[]) {
 }
 
 /** Câu đọc từng bảng của số bán — đường một lượt không được gọi tới. (Câu `sales_invoices` lọc theo `stock_entry_id` là câu
- *  soát HĐ huỷ của phiếu xuất — thuộc giá vốn theo NGÀY, tab Bán hàng › Lợi nhuận đọc khi mở tab — không phải số bán.) */
+ *  soát HĐ huỷ của phiếu xuất — `chiPhieuXuatBan` của phần KHO, Hàng hoá › Xuất nhập tồn đọc khi mở tab — không phải số bán.) */
 const BANG_SO_BAN = ["/rest/v1/sales_invoice_lines", "/rest/v1/return_lines", "/rest/v1/sales_invoices"]
 const laCauSoBan = (c: { path: string; method: string; query?: string }) =>
   c.method === "GET" && BANG_SO_BAN.includes(c.path) && !(c.path === "/rest/v1/sales_invoices" && (c.query ?? "").includes("stock_entry_id"))
@@ -200,14 +200,20 @@ test("Bán hàng › Nhân viên: phiếu trả cũ (không ghi NV, không gắn
   await expect(page.locator("tr", { hasText: "NV Một Lượt B" })).not.toContainText("168.000")
 })
 
-test("Bán hàng › Lợi nhuận (không lọc): giá vốn theo ngày đọc khi MỞ tab, không gồm phiếu của HĐ huỷ / phiếu đảo", async ({ page }) => {
+test("Bán hàng › Lợi nhuận: KHÔNG đọc phiếu xuất (giá vốn = dòng HĐ × bình quân của hàm); phiếu của HĐ huỷ / phiếu đảo không vào", async ({ page }) => {
+  // Chủ nhà 10/12/2026 ("hôm lại rất nhiều, hôm lỗ"): bỏ lượt đọc phiếu xuất theo ngày ghi sổ khi mở tab Lợi nhuận.
   await dangNhap(page)
   const truoc = (await nhatKy()).length
   await page.goto("/reports/sales")
   await chup(page, "29/09/2026")
-  // Tab mặc định (Thời gian) không cần dòng phiếu xuất.
-  expect((await nhatKy()).slice(truoc).filter((c) => c.path === "/rest/v1/stock_entry_lines")).toEqual([])
   await chonTab(page, "Lợi nhuận")
   await chup(page, "29/09/2026")
-  expect((await nhatKy()).slice(truoc).filter((c) => c.path === "/rest/v1/stock_entry_lines").length).toBeGreaterThan(0)
+  const kho = (await nhatKy()).slice(truoc).filter((c) => c.path === "/rest/v1/stock_entry_lines" || c.path === "/rest/v1/stock_entries")
+  expect(kho.map((c) => `${c.path}?${c.query ?? ""}`)).toEqual([])
+  // 29/09: DT thuần 210.000 + 920.000 − 42.000 = 1.088.000; giá vốn (10 + 48 hộp) × 15.000 − hàng trả nhập lại 30.000 = 840.000
+  // (phiếu của HĐ huỷ 5 hộp, phiếu "Đảo phiếu trả" 7 hộp giá 0 không kéo bình quân xuống).
+  const dong = page.locator("tr", { hasText: "29/09/2026" })
+  await expect(dong).toContainText("1.088.000")
+  await expect(dong).toContainText("840.000")
+  await expect(dong).toContainText("248.000")
 })

@@ -89,12 +89,16 @@ describe("báo cáo Bán hàng (cũ): lọc NCC = phần tiền của hàng NCC 
     expect(s).toMatch(/const returnsRows: ReturnSummaryRow\[\] = useMemo\(\(\) => \{\s*if \(variant !== "returns"\) return \[\]\s*return filteredReturns/)
     expect(s).toContain("giam: phanTienQuaLoc(giamHd, ls, quaHang)")
   })
-  it("tab Lợi nhuận: đang lọc thì giá vốn của đúng hàng đã lọc, không phải cả sổ", () => {
-    expect(s).toContain("const dangLoc = coLocHang || priceListFilter.length > 0 || routeFilter.length > 0")
+  it("tab Lợi nhuận: giá vốn của đúng hàng đã lọc — và (10/12/2026) lọc hay không cùng MỘT luật: dòng HĐ × bình quân, theo ngày HĐ", () => {
+    // Không còn nhánh "không lọc" lấy phiếu xuất theo ngày ghi sổ (chủ nhà 10/12/2026: "hôm lại rất nhiều, hôm lỗ").
+    expect(s).not.toContain("dangLoc")
+    expect(s).toMatch(
+      /giaVonXuatTheoNgayHd\(\{\s*hoaDon: filteredInvoices,\s*dongTheoHd,\s*giaVonCoSo: giaVonCoSoKy,\s*sanPham: productMap,\s*matHangQua: supplierPasses,\s*\}\)/
+    )
     expect(s).toContain("giaVonTraCuaPhieu(returnCosts.get(r.id), supplierPasses)")
-    expect(s).toMatch(/if \(!dangLoc\) \{[\s\S]*?stockLines[\s\S]*?\}\s*const avgCost = giaVonCoSoKy/)
+    expect(s).toContain("congLoiNhuanTheoNgay({ hoaDon: filteredInvoices, phieuTra: filteredReturns, giaVonXuat, giaVonTra })")
     // Giá vốn bình quân của kỳ: bản hàm máy chủ gộp sẵn (một lượt) hoặc tự tính từ dòng phiếu xuất (đọc từng bảng).
-    expect(s).toContain("const giaVonCoSoKy = useMemo(() => giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines ?? []), [giaVonMotLuot, stockLines])")
+    expect(s).toContain("const giaVonCoSoKy = useMemo(() => giaVonMotLuot ?? giaVonBinhQuanCoSo(stockLines), [giaVonMotLuot, stockLines])")
   })
 })
 

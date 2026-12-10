@@ -1119,4 +1119,17 @@ SELECT 103, 'Mig 264 (Điểm bán cần cập nhật: lọc + đếm theo nhân
   coalesce((SELECT string_agg(proname || '(' || pg_get_function_identity_arguments(oid) || ')', '; ' ORDER BY proname)
               FROM pg_proc WHERE pronamespace = 'public'::regnamespace
                AND proname IN ('khach_thieu_anh', 'khach_cho_duyet_anh', 'khach_thieu_anh_theo_nv')), '')
+UNION ALL
+-- 104. Mig 265 — giá vốn bình quân trên phần CÓ giá (chủ nhà 10/12/2026: "Lợi nhuận, cảm giác tính sai bét, hôm lại rất nhiều,
+--      hôm lỗ"): bao_cao_so_ban trả `sl_gia` — dòng bán vượt tồn chưa có giá (không lô, giá 0) không kéo giá vốn bình quân xuống.
+--      Chưa có thì app lùi về Σ SL mọi dòng (lãi Báo cáo tổng hợp / Nhân viên / Bán hàng còn phồng). Phải còn SECURITY INVOKER.
+SELECT 104, 'Mig 265 (Giá vốn bình quân trên phần có giá — bỏ dòng bán vượt tồn chưa có giá)',
+  CASE WHEN to_regprocedure('public.bao_cao_so_ban(date, date)') IS NULL
+       THEN 'CHƯA — sổ chưa có bao_cao_so_ban (chạy migration 204 → 265)'
+       WHEN position('''sl_gia''' IN pg_get_functiondef('public.bao_cao_so_ban(date, date)'::regprocedure)) = 0
+       THEN 'CHƯA — chạy migration 265 (giá vốn bình quân còn tính cả dòng bán vượt tồn giá 0 — lãi phồng)'
+       WHEN (SELECT prosecdef FROM pg_proc WHERE oid = 'public.bao_cao_so_ban(date, date)'::regprocedure)
+       THEN 'LỆCH — bao_cao_so_ban thành SECURITY DEFINER (bỏ qua RLS — NVBH đọc được số cả NPP) — báo lại ngay'
+       ELSE 'OK — đã vá' END,
+  ''
 ) t ORDER BY stt;

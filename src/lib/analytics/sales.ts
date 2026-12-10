@@ -125,6 +125,8 @@ export interface StockExportLineRow {
   quantity: number
   /** Giá mỗi đơn vị cơ sở. */
   unit_cost: number
+  /** Lô đã lấy (lô lấy nhiều nhất) — `null` + giá 0 = bán vượt tồn, chưa có giá vốn (`dongXuatChuaCoGia`). */
+  batch_id?: string | null
   posted_at: string
 }
 
@@ -463,6 +465,8 @@ export interface StockEntryLineRow {
   conversion_factor_snapshot?: number | null
   /** ⚠ `NOT NULL` dưới database — đo bằng `pg_attribute`, không đoán. Giá MỖI ĐƠN VỊ CƠ SỞ (mig 016). */
   unit_cost: number
+  /** Lô đã lấy (`post_stock_export` ghi lô lấy nhiều nhất); `null` = không lấy được lô nào. */
+  batch_id?: string | null
 }
 
 export interface ReturnLineRow {
@@ -476,8 +480,8 @@ export interface ReturnLineRow {
   unit_price?: number | null
 }
 
-/** Cột dòng phiếu kho đủ để quy về đơn vị cơ sở. */
-const COT_DONG_KHO = "entry_id, product_id, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost"
+/** Cột dòng phiếu kho đủ để quy về đơn vị cơ sở (+ `batch_id` cho `dongXuatChuaCoGia`). */
+const COT_DONG_KHO = "entry_id, product_id, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost, batch_id"
 
 /**
  * Cột nhúng của `products` để quy đổi đơn vị + giá niêm yết theo đơn vị
@@ -510,15 +514,34 @@ export function giaTriDongKho(
   return soLuongCoSoDongKho(l) * (Number(l.unit_cost) || 0)
 }
 
-/** Giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ theo mặt hàng, từ các dòng phiếu xuất. */
+/**
+ * Dòng phiếu xuất CHƯA CÓ GIÁ VỐN: bán vượt tồn mà không lấy được lô nào — `post_stock_export` (mig 138) không gắn lô, giữ
+ * `unit_cost` mặc định 0. Giá vốn của phần ấy CHƯA TỪNG ĐƯỢC GHI (hàng có thật, phiếu nhập hoàn thành sau), không phải "giá 0".
+ * Cùng luật `sl_gia` của `bao_cao_so_ban` (mig 265): `batch_id IS NULL AND COALESCE(unit_cost, 0) = 0`. Lấy từ lô giá 0 (có
+ * `batch_id`) vẫn là giá đã ghi.
+ */
+export function dongXuatChuaCoGia(l: { batch_id?: string | null; unit_cost: number | null }): boolean {
+  return l.batch_id == null && !(Number(l.unit_cost) || 0)
+}
+
+/**
+ * Giá vốn bình quân MỖI ĐƠN VỊ CƠ SỞ theo mặt hàng, từ các dòng phiếu xuất.
+ *
+ * ⚠ BÌNH QUÂN TRÊN PHẦN CÓ GIÁ (chủ nhà 10/12/2026 — lợi nhuận tháng 11 "hôm lại rất nhiều, hôm lỗ"): dòng bán vượt tồn chưa
+ *   có giá (`dongXuatChuaCoGia`) không vào cả tử lẫn mẫu. Bản cũ cộng SL của chúng vào mẫu với giá 0 — phiếu nhập hoàn thành
+ *   muộn mấy ngày là giá vốn bình quân của mặt hàng tụt theo đúng phần ấy, lãi phồng mà không mã nào bị báo "chưa có giá vốn".
+ *   Mặt hàng chỉ có dòng chưa giá vẫn có mặt, giá 0 (như hàm máy chủ) — nơi gọi báo "chưa có giá vốn".
+ */
 export function giaVonBinhQuanCoSo(
-  lines: ReadonlyArray<Pick<StockEntryLineRow, "product_id" | "quantity" | "qty_in_base_uom" | "conversion_factor_snapshot" | "unit_cost">>
+  lines: ReadonlyArray<Pick<StockEntryLineRow, "product_id" | "quantity" | "qty_in_base_uom" | "conversion_factor_snapshot" | "unit_cost" | "batch_id">>
 ): Map<string, number> {
   const gom = new Map<string, { qty: number; value: number }>()
   for (const l of lines) {
     const e = gom.get(l.product_id) || { qty: 0, value: 0 }
-    e.qty += soLuongCoSoDongKho(l)
-    e.value += giaTriDongKho(l)
+    if (!dongXuatChuaCoGia(l)) {
+      e.qty += soLuongCoSoDongKho(l)
+      e.value += giaTriDongKho(l)
+    }
     gom.set(l.product_id, e)
   }
   const m = new Map<string, number>()
@@ -874,6 +897,7 @@ export async function fetchCogsForRange(
       product_id: l.product_id,
       quantity: q,
       unit_cost: c,
+      batch_id: l.batch_id ?? null,
       posted_at: postedAtMap.get(l.entry_id) || "",
     })
   }

@@ -1,6 +1,7 @@
 /**
  * BÁO CÁO TỔNG HỢP — 6 màn thay cho 26 màn báo cáo / phân tích (chủ nhà 26/09/2026: "Đồng ý 6
- * màn … Tạm thời dựng Menu mới bên cạnh các báo cáo cũ. Menu Báo cáo tổng hợp").
+ * màn … Tạm thời dựng Menu mới bên cạnh các báo cáo cũ. Menu Báo cáo tổng hợp"); thêm Nhân viên (03/11/2026) và Mua hàng
+ * (11/12/2026).
  * Spec: thietke/bao-cao-tong-hop-spec.md; màn dựng theo thiết kế 26/09/2026 (`components/bao-cao`).
  * `cu` = báo cáo cũ trả lời cùng câu hỏi — để đối chiếu, và để biết gỡ gì khi màn mới đã ổn.
  */
@@ -60,6 +61,17 @@ export const BAO_CAO_TONG_HOP: readonly ManBaoCao[] = [
     label: "Cuối ngày",
     cauHoi: "Hôm nay tiền, hàng, chứng từ có khớp không?",
     cu: [{ href: "/reports/end-of-day", label: "Báo cáo cuối ngày" }],
+  },
+  {
+    /* Chủ nhà 11/12/2026: "Viết thêm cho tao tab Mua hàng trong Báo cáo tổng quan · Doanh số nhập hàng NCC (ngày, tuần, tháng,
+       năm ) · Doanh số hàng trả NCC · Đã thanh toán · Thưởng, hỗ trợ · Công nợ còn lại" (`nap-mua-hang.ts`). */
+    href: "/bao-cao/mua-hang",
+    label: "Mua hàng",
+    cauHoi: "Nhập bao nhiêu, trả NCC bao nhiêu, đã trả tiền bao nhiêu, còn nợ NCC bao nhiêu?",
+    cu: [
+      { href: "/reports/suppliers", label: "Báo cáo nhà cung cấp" },
+      { href: "/payables/by-supplier", label: "Công nợ theo NCC" },
+    ],
   },
   {
     href: "/bao-cao/kho",

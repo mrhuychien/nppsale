@@ -152,6 +152,8 @@ const NAV_GROUPS: NavGroup[] = [
       // Chủ nhà 03/11/2026: "Hàng bán theo nhân viên" đứng riêng ở đây (bấm từng nhân viên xem chi tiết).
       { label: "Nhân viên", href: "/bao-cao/nhan-vien", icon: UserCog },
       { label: "Cuối ngày", href: "/bao-cao/cuoi-ngay", icon: FileBarChart2 },
+      // Chủ nhà 11/12/2026: nhập hàng, trả NCC, đã thanh toán, thưởng / hỗ trợ, công nợ NCC còn lại.
+      { label: "Mua hàng", href: "/bao-cao/mua-hang", icon: Truck },
       { label: "Kho", href: "/bao-cao/kho", icon: Boxes },
       { label: "Công nợ", href: "/bao-cao/cong-no", icon: CreditCard },
       { label: "Tài chính", href: "/bao-cao/tai-chinh", icon: Wallet },

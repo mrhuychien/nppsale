@@ -193,6 +193,8 @@ export const NAV_PERMISSION: Record<string, NavPermission> = {
   // Chính báo cáo Nhân viên (chỉ "Hàng bán theo nhân viên") — cùng ô quyền với /reports/employees (chủ nhà 03/11/2026).
   "/bao-cao/nhan-vien": { module: "reports", feature: "reports.employees" },
   "/bao-cao/cuoi-ngay": { module: "reports", feature: "reports.end_of_day" },
+  // Mua hàng (chủ nhà 11/12/2026) — cùng ô quyền với Báo cáo nhà cung cấp: ai xem được báo cáo cũ thì thấy màn này.
+  "/bao-cao/mua-hang": { module: "reports", feature: "reports.suppliers" },
   "/bao-cao/kho": { module: "reports", feature: "reports.inventory" },
   "/bao-cao/cong-no": { module: "receivables", feature: "receivables" },
   "/bao-cao/tai-chinh": { module: "reports", feature: "reports.finance" },

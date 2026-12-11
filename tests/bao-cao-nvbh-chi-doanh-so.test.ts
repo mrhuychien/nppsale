@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest"
 import { chiDoanhSoTong, docTrangThai, ghiTrangThai, hieuLuc, MAC_DINH_MAN, TRANG_THAI_GOC, type TrangThaiBC } from "@/lib/bao-cao/trang-thai"
-import { DS_DO_HAT } from "@/lib/bao-cao/ky"
+import { DS_DO_HAT, hatTrongBo } from "@/lib/bao-cao/ky"
 import { canEnterHref, canSeeHref, duocVaoTrang, filterByPermission, trangThayChoVai } from "@/lib/nav/nav-permission"
 import { setPermissionsCache, setUserOverrides } from "@/lib/permissions"
 
@@ -58,12 +58,19 @@ describe("Ngày / Tuần / Tháng (`hat`) nằm trên đường dẫn", () => {
       expect(q).toContain(`hat=${h}`)
       expect(docTrangThai(new URLSearchParams(q), MD).hat).toBe(h)
     }
-    expect(docTrangThai(new URLSearchParams("hat=year"), MD).hat).toBeNull()
+    expect(docTrangThai(new URLSearchParams("hat=quarter"), MD).hat).toBeNull()
     expect(docTrangThai(new URLSearchParams(""), MD).hat).toBeNull()
     expect(ghiTrangThai({ ...TRANG_THAI_GOC, ...MD }, MD)).not.toContain("hat")
   })
   it("nhãn nút đúng lời chủ nhà", () => {
     expect(DS_DO_HAT.map(([, l]) => l)).toEqual(["Ngày", "Tuần", "Tháng"])
+  })
+  it("`hat=year` (nút Năm của Mua hàng, 11/12/2026) gõ tay ở Bán hàng của NVBH: không gom theo năm", () => {
+    expect(docTrangThai(new URLSearchParams("hat=year"), MD).hat).toBe("year")
+    expect(hatTrongBo("year", DS_DO_HAT, "2026-09-01", "2026-09-30")).toBe("day")
+    expect(hatTrongBo("year", DS_DO_HAT, "2026-01-01", "2026-09-30")).toBe("month")
+    expect(hatTrongBo("week", DS_DO_HAT, "2026-09-01", "2026-09-30")).toBe("week")
+    expect(hatTrongBo(null, DS_DO_HAT, "2026-09-01", "2026-09-30")).toBe("day")
   })
 })
 

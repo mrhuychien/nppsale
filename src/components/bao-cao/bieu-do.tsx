@@ -19,7 +19,8 @@ function KhungBieuDo({ tieuDe, chuGiai, children }: { tieuDe: string; chuGiai?: 
   return (
     <div className="flex flex-col gap-3 rounded-2xl border bg-card px-4 pb-3 pt-3.5" data-testid="bc-bieu-do">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1 text-[15px] font-bold">{tieuDe}</div>
+        {/* Tên giữ tối thiểu 10rem: chú giải dài (Mua hàng có 3 mục) xuống dòng, không bóp tên thành mỗi chữ một dòng. */}
+        <div className="min-w-[10rem] flex-1 text-[15px] font-bold">{tieuDe}</div>
         {chuGiai?.map((c) => (
           <div key={c.label} className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className={cn("w-3 rounded-sm", c.kieu === "duong" ? "h-0.5 bg-muted-foreground" : c.kieu === "cot2" ? "h-2.5 bg-primary/30" : "h-2.5 bg-primary")} />

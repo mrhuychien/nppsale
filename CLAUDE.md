@@ -239,6 +239,34 @@ Chủ nhà 08/11/2026: *"Phần công nợ NCC : Công nợ chưa có cột dư 
   ghi, khoản đã trả không phiếu, phiếu chi phí nghi là trả NCC (tên NCC / từ khoá), phiếu chi NCC lệch. Bộ thử:
   `scripts/sql/thu-kham-tra-tien-ncc.sql`.
 
+### Báo cáo tổng hợp › Mua hàng
+Chủ nhà 11/12/2026: *"Viết thêm cho tao tab Mua hàng trong Báo cáo tổng quan * Doanh số nhập hàng NCC (ngày, tuần, tháng, năm )
+* Doanh số hàng trả NCC * Đã thanh toán * Thưởng, hỗ trợ * Công nợ còn lại"*; hỏi lại "Thưởng, hỗ trợ" là gì: *"chính là khoản
+chiết khấu trên đơn nhập của NCC"*.
+- Màn `/bao-cao/mua-hang` (`ManMuaHang`, `src/components/bao-cao/man-mua-hang.tsx`), mục menu giữa Cuối ngày và Kho. Ô quyền
+  `reports.suppliers` (cùng ô "Báo cáo nhà cung cấp": chủ / quản lý / kế toán — thủ kho, NVBH không vào). Không cần migration.
+- Số dựng từ **SỔ BÚT TOÁN của công nợ NCC** (`dungButToan`, `src/lib/bao-cao/nap-mua-hang.ts`) — `payables` là nguồn sự thật như
+  màn Công nợ NCC. Mỗi khoản nợ một bút toán theo NGÀY CHỨNG TỪ (phiếu nhập `invoice_date`, trả NCC `return_date`, phiếu nhập kho
+  `posted_at` giờ VN, nợ đầu kỳ = đầu sổ, lập tay theo lúc ghi), mỗi lần trả một bút toán theo `paid_at`; `paid` mà không có lần
+  trả ghi lại → bút toán "Đã thanh toán — không có phiếu chi" cùng ngày khoản. Đầu kỳ = Σ bút toán trước kỳ; **Cuối = Đầu + Nhập −
+  Thưởng − Trả NCC − Đã thanh toán + Nợ khác** (Nợ khác = công nợ lập tay). Đừng tính lùi từng khoản theo `paid` hiện tại: tiền trả
+  trước của phiếu chi được DỜI sang khoản sau (mig 242, giữ `paid_at`) — tính lùi là tiền trả rơi sang ngày của khoản nhận.
+- **Nhập hàng** = tiền phiếu nhập TRƯỚC thưởng (`amount` + thưởng; khoản nợ là số sau chiết khấu). **Thưởng, hỗ trợ** = Σ
+  `purchase_invoice_lines.line_discount` + `purchase_invoices.discount`: chỉ đọc dòng có giảm giá của phiếu trong cửa sổ kỳ + kỳ so
+  sánh (`phieuNhapTrongKy` → `napCkDong`; phiếu không có ngày nhập luôn đọc), khoá nạp / bộ nhớ theo cửa sổ — đổi kỳ ngay trên màn
+  phải đọc lại. Phiếu nhập 0đ (giảm hết) vẫn giữ Nhập / Thưởng. Phiếu nhập kho (`post_stock_import`, không qua phiếu nhập NCC) là
+  Nhập, thưởng 0. Phiếu chi trả NCC là MỘT chứng từ dù trả nhiều khoản (gom theo `supplier_payment_id`).
+- Xem theo **Ngày · Tuần · Tháng · Năm** (→ NCC của khoảng ấy; đang lọc đúng một NCC → chứng từ) · Nhà cung cấp (→ chứng từ) ·
+  Chứng từ (→ mở phiếu). Hạt **Năm** (`DoHat` thêm `year`, `DS_DO_HAT_NAM`) CHỈ có ở màn này: `hat=year` trên đường dẫn đọc được ở
+  mọi màn, mỗi màn lọc qua `hatTrongBo(hat, bộ hạt của màn, a, b)` — NVBH ở Bán hàng vẫn chỉ Ngày / Tuần / Tháng.
+- Công nợ còn lại phải bằng Σ còn phải trả của màn Công nợ NCC (`tongNoNcc`) trên CÙNG các NCC đang lọc; lệch (khoản đã tất toán mà
+  tiền trả ≠ tiền nợ — dữ liệu cũ) → khung vàng `mua-lech-so` (`lechSoNo`), không lặng lẽ hiện một số khác màn Công nợ NCC.
+- Điện thoại: dòng số phụ của thẻ do màn tự dựng (`phuDt` của `BangBaoCao`) — số phát sinh KHÁC 0 kèm tên + công nợ còn lại. Cách
+  chung của bảng lấy 3 cột đầu kể cả ô 0: ngày chỉ có thanh toán từng hiện "Đầu kỳ … · Thưởng 0 · Trả NCC 0", mất tiền đã trả.
+- Bộ thử: `tests/bao-cao-mua-hang.test.ts` (sổ mẫu: trả trước dời khoản, phiếu nhập kho theo ngày ghi sổ, lệch sổ),
+  `e2e/bao-cao-mua-hang.spec.ts` (lọc `l_ncc` đúng hai NCC của bài; đổi kỳ sang Năm nay ngay trên màn — thưởng dòng tháng 7 phải
+  có; thủ kho bị chặn; điện thoại).
+
 ### Mã NCC tự đánh
 Chủ nhà 22/11/2026 (tạo NCC trên điện thoại): *"Kiểm tra lại phần tạo nhà cung cấp mới bị lỗi"* — duplicate key
 `suppliers_org_id_code_key` (23505).
@@ -477,10 +505,11 @@ Chủ nhà 13/11/2026: *"Sửa Nvbh chỉ được xem doanh số tổng bán (n
 - Báo cáo tổng hợp › Bán hàng (`/bao-cao/ban-hang` — nút Báo cáo ở thanh dưới của NVBH) khi vai `sales`: trạng thái ép qua
   `chiDoanhSoTong` (`src/lib/bao-cao/trang-thai.ts`) — chỉ Thời gian, nguồn Hoá đơn, không lọc, không đào sâu. Ép ở TRẠNG THÁI,
   không chỉ giấu nút: đường dẫn gõ tay / gửi Zalo (`xem=`, `nguon=ord`, `l_*`, `dao=`) cũng chỉ ra chừng ấy. "Xem theo" của NVBH
-  là **Ngày / Tuần / Tháng** (`DS_DO_HAT`, tham số `hat` trên đường dẫn; chưa chọn = theo độ dài kỳ, `doHat`). Thẻ chỉ Doanh thu
-  thuần + Hàng trả (`THE_NVBH`, không bấm); bảng Doanh thu / Hàng trả / DT thuần; dòng, cột biểu đồ không bấm đào sâu; không khối
-  hàng trả / giảm giá; không ô lọc (còn kỳ + so với kỳ trước + thẻ "Nhân viên: tôi"); không Xuất Excel — kể cả khi được cấp quyền
-  xuất riêng. Số của NVBH vẫn chỉ của chính mình (khoá nhân viên `khoaNV`, RLS).
+  là **Ngày / Tuần / Tháng** (`DS_DO_HAT`, tham số `hat` trên đường dẫn; chưa chọn / hạt ngoài bộ — `year` của màn Mua hàng — = theo
+  độ dài kỳ: `hatTrongBo`, `doHat`). Thẻ chỉ Doanh thu thuần + Hàng trả (`THE_NVBH`, không bấm); bảng Doanh thu / Hàng trả / DT
+  thuần; dòng, cột biểu đồ không bấm đào sâu; không khối hàng trả / giảm giá; không ô lọc (còn kỳ + so với kỳ trước + thẻ "Nhân
+  viên: tôi"); không Xuất Excel — kể cả khi được cấp quyền xuất riêng. Số của NVBH vẫn chỉ của chính mình (khoá nhân viên `khoaNV`,
+  RLS).
 - Báo cáo bán hàng cũ `/reports/sales` (hoá đơn từng ngày kèm khách, Giảm giá HĐ, Trả hàng, Nhân viên) **chặn theo vai**: cùng ô
   `reports.sales` với màn mới nên không chặn bằng ô quyền được → `NAV_PERMISSION` khai `truVai: { sales: "/bao-cao/ban-hang" }`:
   `kiemMuc` từ chối vai ấy TRƯỚC quyền riêng từng người và lối tắt chủ NPP (menu ẩn, cửa vào chặn), `useRoleGuard` đưa sang

@@ -144,6 +144,11 @@ export interface BangProps<G extends DongBang> {
   sapMacDinh?: { k: string; dir: 1 | -1 }
   /** Cột làm số chính của thẻ điện thoại. */
   chinh: string
+  /**
+   * Dòng số phụ của thẻ điện thoại do màn tự dựng. Mặc định: 3 cột đầu (trừ số chính) — kể cả ô 0 / "—", nên màn mà số
+   * cần xem nằm ở cột sau (Mua hàng: Đã thanh toán, Công nợ còn lại) phải tự chọn, không thì điện thoại không thấy.
+   */
+  phuDt?: (g: G) => string
   onDong?: (g: G) => (() => void) | null
   xemGiaVon: boolean
   khongSap?: boolean
@@ -379,11 +384,13 @@ export function BangBaoCao<G extends DongBang>(p: BangProps<G>) {
           const bam = p.onDong?.(g) || null
           const os = hien.map((c) => oCua(c, g, false, coSo))
           const chinh = iChinh >= 0 ? os[iChinh] : os[os.length - 1]
-          const phu = hien
-            .map((c, i) => (i === iChinh || c.f === "share" || !os[i].t ? null : `${c.label} ${os[i].t}`))
-            .filter(Boolean)
-            .slice(0, 3)
-            .join(" · ")
+          const phu = p.phuDt
+            ? p.phuDt(g)
+            : hien
+                .map((c, i) => (i === iChinh || c.f === "share" || !os[i].t ? null : `${c.label} ${os[i].t}`))
+                .filter(Boolean)
+                .slice(0, 3)
+                .join(" · ")
           return (
             <div key={`${g._n}|${g._sub ?? ""}|${ri}`} role={bam ? "button" : undefined} onClick={bam || undefined} className={cn("flex min-h-11 items-center gap-2.5 border-t py-3 pr-4", g._indent ? "pl-[30px]" : "pl-4", g._bold && "bg-muted/40", bam && "cursor-pointer")}>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">

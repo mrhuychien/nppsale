@@ -32,7 +32,8 @@ export interface TrangThaiBC {
   den: string | null
   tab: string
   theoThang: boolean
-  /** Bán hàng của NVBH: gom theo Ngày / Tuần / Tháng do người xem chọn; `null` = theo độ dài kỳ (`doHat`). */
+  /** Gom theo Ngày / Tuần / Tháng (/ Năm ở Mua hàng) do người xem chọn — Bán hàng của NVBH, Mua hàng; `null` = theo độ
+   *  dài kỳ (`doHat`). */
   hat: DoHat | null
 }
 
@@ -52,7 +53,8 @@ export const TRANG_THAI_GOC: TrangThaiBC = {
   hat: null,
 }
 
-const laHat = (x: string | null): x is DoHat => x === "day" || x === "week" || x === "month"
+/** "year" chỉ có nút ở Mua hàng — màn khác lọc qua bộ nút của mình (`hatTrongBo`). */
+const laHat = (x: string | null): x is DoHat => x === "day" || x === "week" || x === "month" || x === "year"
 
 /**
  * Giá trị lọc nối bằng dấu phẩy trên đường dẫn → dấu phẩy NẰM TRONG một giá trị phải thoát (`%2C`, `%` → `%25`).
@@ -189,6 +191,7 @@ export const MAC_DINH_MAN = {
   "/bao-cao/cuoi-ngay": { ky: "today", xem: "tong" },
   "/bao-cao/kho": { ky: "month", xem: "current" },
   "/bao-cao/cong-no": { xem: "customer" },
+  "/bao-cao/mua-hang": { ky: "month", xem: "time" },
   "/bao-cao/tai-chinh": { ky: "month", tab: "pl" },
 } satisfies Record<string, Partial<TrangThaiBC>>
 

@@ -405,6 +405,7 @@ Ba tab: **[Kết quả kinh doanh] [Dòng tiền] [Tài sản – Nguồn vốn]
 | Kho | Báo cáo tồn kho | ✓ | ✓ | ✓ | ✓ | — |
 | Công nợ | Công nợ KH | ✓ | ✓ | ✓ | — | ✓ (khách của mình) |
 | Tài chính | Báo cáo tài chính | ✓ | ✓ | ✓ | — | — |
+| Mua hàng (11/12/2026) | Báo cáo nhà cung cấp | ✓ | ✓ | ✓ | — | — |
 
 Cột và thẻ **giá vốn / lãi gộp / giá trị tồn** theo quyền "Giá vốn, giá trị tồn, lãi gộp".
 Nút **Xuất Excel** theo ô "Xuất file" của ma trận quyền.
@@ -445,5 +446,39 @@ khi có ghi chú khác.
 
 - Khối **"Cần chú ý"** (tự viết nhận xét) — chủ nhà chưa làm. Giữ chỗ ở Tổng quan.
 - **Ghim báo cáo hay xem** lên Trang chủ — đợt sau.
-- Báo cáo Nhà cung cấp và Hoa hồng — giữ ở chỗ cũ.
+- Báo cáo Hoa hồng — giữ ở chỗ cũ. (Báo cáo Nhà cung cấp vẫn chạy; số nhập / trả / trả tiền / công nợ NCC nay có ở màn Mua hàng — mục 12.)
 - **Gỡ các báo cáo cũ** — chỉ làm khi 6 màn mới đã chạy ổn và chủ nhà đồng ý.
+
+---
+
+## 12. Màn 7 — Mua hàng (`/bao-cao/mua-hang`)
+
+Chủ nhà 11/12/2026: *"Viết thêm cho tao tab Mua hàng trong Báo cáo tổng quan · Doanh số nhập hàng NCC (ngày, tuần, tháng,
+năm ) · Doanh số hàng trả NCC · Đã thanh toán · Thưởng, hỗ trợ · Công nợ còn lại"*; "Thưởng, hỗ trợ" = *"chính là khoản chiết
+khấu trên đơn nhập của NCC"*.
+
+**Câu hỏi:** Nhập bao nhiêu, trả NCC bao nhiêu, đã trả tiền bao nhiêu, còn nợ NCC bao nhiêu?
+
+**Thẻ (đúng thứ tự chủ nhà):** Nhập hàng · Trả NCC · Đã thanh toán · Thưởng, hỗ trợ · Công nợ còn lại (đầu kỳ ở dòng phụ).
+Bấm thẻ dòng tiền → danh sách chứng từ đúng loại; bấm Công nợ còn lại → theo NCC.
+
+**Xem theo:** Ngày · Tuần · Tháng · Năm (→ NCC của khoảng ấy; đang lọc một NCC → chứng từ) · Nhà cung cấp (→ chứng từ của NCC)
+· Chứng từ (→ mở phiếu). Lọc: Nhà cung cấp. Biểu đồ: Nhập hàng + Đã thanh toán theo thời gian (đường đứt nét = nhập kỳ trước).
+
+**Luật số** (`src/lib/bao-cao/nap-mua-hang.ts`) — một sổ bút toán dựng từ công nợ NCC (`payables`):
+
+| Cột | Nguồn | Ngày |
+|---|---|---|
+| Nhập hàng | Phiếu nhập hoàn thành: tiền phiếu + chiết khấu (trước CK, gồm VAT) · Phiếu nhập kho có nợ NCC (`post_stock_import`) | Ngày nhập · ngày ghi sổ phiếu kho |
+| Thưởng, hỗ trợ | Σ giảm giá dòng + giảm giá cả phiếu của phiếu nhập | Ngày nhập |
+| Trả NCC | Phiếu trả NCC đã ghi nhận (dòng nợ âm) | Ngày trả |
+| Đã thanh toán | `payable_payments` (một phiếu chi = một chứng từ) + phần `paid` không có lần trả (dữ liệu cũ) | Ngày trả |
+| Nợ khác | Công nợ lập tay / chứng từ khác | Lúc ghi |
+| Công nợ còn lại | Đầu kỳ + Nhập − Thưởng − Trả − Đã thanh toán + Nợ khác (nợ đầu kỳ đứng đầu sổ) | — |
+
+Tới hôm nay Công nợ còn lại = cột Dư nợ hiện tại của Công nợ NCC; lệch thì màn báo. Không tính lùi theo từng khoản (phiếu chi
+trả trước dời tiền sang khoản nhập sau).
+
+**Điện thoại:** thẻ dòng — số chính là Nhập hàng (theo thời gian), Công nợ còn lại (theo NCC), Tăng / giảm nợ (chứng từ); dòng
+dưới chỉ ghi số phát sinh khác 0 kèm tên + công nợ còn lại (`phuDt`), không ghi "Trả NCC 0".
+

@@ -26,7 +26,7 @@ import { chiTietBan, chiTietDat } from "@/lib/bao-cao/xuat-chi-tiet"
 import { createClient } from "@/lib/supabase/client"
 import { hienSLTheoDonVi } from "@/lib/analytics/sl-theo-don-vi"
 import { chenhThuan, chenhTra, thueLamTronNv, tongChenhLech } from "@/lib/analytics/chenh-lech"
-import { kyTheoMa, chiTieuKy, congNgay, soNgay, doHat, chiaThoiGian, khoaThoiGian, nhanKhoang, tenKy, cuaSoNap, DS_DO_HAT, type Ky } from "@/lib/bao-cao/ky"
+import { kyTheoMa, chiTieuKy, congNgay, soNgay, doHat, hatTrongBo, chiaThoiGian, khoaThoiGian, nhanKhoang, tenKy, cuaSoNap, DS_DO_HAT, type Ky } from "@/lib/bao-cao/ky"
 import { chiDoanhSoTong, hieuLuc, MAC_DINH_MAN, type BuocDao } from "@/lib/bao-cao/trang-thai"
 import { congBan, gomBan, congDat, gomDat, quaLoc, maChuaCoGiaVon, hienSoLuong, chuaXuatDong, CHUA_CO, type DanhMucBC, type DongBan, type DongDat, type LoaiLoc, type NhomBan, type NhomDat } from "@/lib/bao-cao/cong"
 import { soGon, phanTram, soSanh, duongXuHuong, soDu } from "@/lib/bao-cao/so"
@@ -119,8 +119,8 @@ export function ManBanHang() {
   const cs = cuaSoNap(ky, E.khoang, cmp && st.soSanh ? cmp : null)
   const [n0, n1] = cs.nay
   const kt = cs.truoc
-  /** Gom thời gian: theo độ dài kỳ; NVBH tự chọn Ngày / Tuần / Tháng (`hat`). */
-  const g = (chiTong && st.hat) || doHat(a, b)
+  /** Gom thời gian: theo độ dài kỳ; NVBH tự chọn Ngày / Tuần / Tháng (`hat` — "year" gõ tay không tính). */
+  const g = chiTong ? hatTrongBo(st.hat, DS_DO_HAT, a, b) : doHat(a, b)
 
   const nap = useNap<DuLieu>(
     orgId

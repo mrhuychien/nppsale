@@ -20,4 +20,10 @@ export const GIAI_THICH = {
   low: "Mặt hàng chỉ đủ bán dưới 7 ngày theo tốc độ bán 30 ngày gần nhất.",
   slow: "Mặt hàng 30 ngày không bán, hoặc cần hơn 90 ngày mới bán hết.",
   cashEnd: "Tiền mặt và tiền gửi còn lại cuối ngày, sau mọi khoản thu và phiếu chi.",
+  // Mua hàng (chủ nhà 11/12/2026, `nap-mua-hang.ts`).
+  muaNhap: "Giá trị phiếu nhập hoàn thành (kể cả phiếu nhập kho có công nợ NCC), theo ngày nhập, gồm VAT, TRƯỚC chiết khấu. Nhập − Thưởng, hỗ trợ = tiền phải trả NCC.",
+  muaTra: "Giá trị phiếu trả hàng NCC đã ghi nhận, theo ngày trả — trừ vào công nợ NCC.",
+  muaTt: "Tiền đã trả NCC theo ngày trả: phiếu chi trả NCC (một phiếu một lần, kể cả phần trả trước) và các lần Ghi trả.",
+  muaCk: "Chiết khấu của NCC trên phiếu nhập: giảm giá từng dòng + giảm giá cả phiếu.",
+  muaNo: "Công nợ NCC cuối kỳ = Đầu kỳ + Nhập hàng − Thưởng, hỗ trợ − Trả NCC − Đã thanh toán (+ nợ khác: nợ lập tay). Tính đến hôm nay = cột Dư nợ hiện tại của Công nợ NCC. Âm = NCC còn nợ lại mình.",
 } as const

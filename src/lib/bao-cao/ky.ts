@@ -155,7 +155,10 @@ export const nhanKhoang = (a: string, b: string) => (a === b ? ngayThang(a) : `$
 
 export const THU_VN = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]
 
-export type DoHat = "day" | "week" | "month"
+export type DoHat = "day" | "week" | "month" | "year"
+
+/** Tên độ hạt — đầu cột thời gian của bảng ("Ngày" / … / "Năm"). */
+export const TEN_HAT: Record<DoHat, string> = { day: "Ngày", week: "Tuần", month: "Tháng", year: "Năm" }
 
 /** Nút "Xem theo" Ngày / Tuần / Tháng — Bán hàng của NVBH (chủ nhà 13/11/2026, `chiDoanhSoTong`). */
 export const DS_DO_HAT: ReadonlyArray<readonly [DoHat, string]> = [
@@ -164,14 +167,25 @@ export const DS_DO_HAT: ReadonlyArray<readonly [DoHat, string]> = [
   ["month", "Tháng"],
 ]
 
+/** Thêm "Năm" — Mua hàng (chủ nhà 11/12/2026: "Doanh số nhập hàng NCC (ngày, tuần, tháng, năm )"). */
+export const DS_DO_HAT_NAM: ReadonlyArray<readonly [DoHat, string]> = [...DS_DO_HAT, ["year", "Năm"]]
+
 /** ≤ 31 ngày: theo ngày · ≤ 120 ngày: theo tuần · dài hơn: theo tháng. */
 export function doHat(a: string, b: string): DoHat {
   const l = soNgay(a, b) + 1
   return l <= 31 ? "day" : l <= 120 ? "week" : "month"
 }
 
+/**
+ * Độ hạt người xem chọn (`hat` trên đường dẫn) nếu nằm trong bộ nút của màn, không thì theo độ dài kỳ (`doHat`).
+ * ⚠ `hat=year` gõ tay ở Bán hàng của NVBH (bộ nút chỉ Ngày / Tuần / Tháng) không được gom theo năm.
+ */
+export function hatTrongBo(hat: DoHat | null | undefined, ds: ReadonlyArray<readonly [DoHat, string]>, a: string, b: string): DoHat {
+  return hat && ds.some(([k]) => k === hat) ? hat : doHat(a, b)
+}
+
 export interface CotThoiGian {
-  /** Khoá gom (ngày / đầu tuần / YYYY-MM). */
+  /** Khoá gom (ngày / đầu tuần / YYYY-MM / YYYY). */
   k: string
   label: string
   sub: string
@@ -180,7 +194,7 @@ export interface CotThoiGian {
 
 /** Khoá gom của một ngày theo độ hạt. */
 export function khoaThoiGian(g: DoHat, ngay: string): string {
-  return g === "day" ? ngay : g === "week" ? dauTuan(ngay) : ngay.slice(0, 7)
+  return g === "day" ? ngay : g === "week" ? dauTuan(ngay) : g === "month" ? ngay.slice(0, 7) : ngay.slice(0, 4)
 }
 
 /** Các cột thời gian phủ kín [a, b] — ngày không có số vẫn có cột (bằng 0). */
@@ -198,7 +212,7 @@ export function chiaThoiGian(a: string, b: string, g: DoHat): CotThoiGian[] {
       out.push({ k: ws, label: "Tuần " + ngayThang(s), sub: nhanKhoang(s, e), r: [s, e] })
       d = congNgay(e, 1)
     }
-  } else {
+  } else if (g === "month") {
     let d = dauThang(a)
     while (d <= b) {
       const s = d < a ? a : d
@@ -206,6 +220,14 @@ export function chiaThoiGian(a: string, b: string, g: DoHat): CotThoiGian[] {
       const e = e0 > b ? b : e0
       out.push({ k: d.slice(0, 7), label: "Tháng " + Number(d.slice(5, 7)), sub: nhanKhoang(s, e), r: [s, e] })
       d = congNgay(e0, 1)
+    }
+  } else {
+    for (let y = Number(a.slice(0, 4)); y <= Number(b.slice(0, 4)); y++) {
+      const ds = `${y}-01-01`
+      const de = `${y}-12-31`
+      const s = ds < a ? a : ds
+      const e = de > b ? b : de
+      out.push({ k: String(y), label: "Năm " + y, sub: nhanKhoang(s, e), r: [s, e] })
     }
   }
   return out

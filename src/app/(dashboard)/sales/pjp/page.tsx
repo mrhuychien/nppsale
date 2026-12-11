@@ -35,6 +35,7 @@ import { gopVuaTao } from "@/lib/tao-nhanh/vua-tao"
 import { vnDateKey } from "@/lib/orders/status-tone"
 import type { Fix } from "@/lib/customers/photos"
 import { cauSaiSoLon, docViTriTotNhat, mayDangDung, saiSoLon } from "@/lib/customers/vi-tri"
+import { HopChuaBatDinhVi, laLoiDinhVi, type LoiDinhVi } from "@/components/customers/chua-bat-dinh-vi"
 import { fetchAllForAggregate } from "@/lib/supabase/aggregate"
 
 interface PjpRoute {
@@ -89,6 +90,8 @@ export default function PjpPage() {
   const [taoKhach, setTaoKhach] = useState<{ chu: string } | null>(null)
   const [activeDay, setActiveDay] = useState<number>(getTodayDow())
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
+  /** Check-in không đọc được vị trí (tắt Vị trí / chưa cho phép…) → hộp "Chưa bật định vị"; `lan` = số lần đã bấm lại. */
+  const [loiCheckIn, setLoiCheckIn] = useState<{ customerId: string; loi: LoiDinhVi; lan: number } | null>(null)
 
   // Fetch sales users for manager
   useEffect(() => {
@@ -241,17 +244,23 @@ export default function PjpPage() {
   }
 
   /* Check-in đi tuyến. Vị trí đọc bằng `docViTriTotNhat` như hộp Ghé thăm (chủ nhà 23/11/2026, lệch toạ độ): bản cũ gọi
-     `getCurrentPosition` KHÔNG bật `enableHighAccuracy` — điện thoại trả vị trí theo mạng, lệch vài trăm mét tới vài km. */
-  const handleCheckIn = async (customerId: string) => {
+     `getCurrentPosition` KHÔNG bật `enableHighAccuracy` — điện thoại trả vị trí theo mạng, lệch vài trăm mét tới vài km.
+     Không đọc được vị trí → hộp "Chưa bật định vị" (chủ nhà 11/12/2026): các bước bật + nút bấm lại (`lan` lần thứ mấy). */
+  const handleCheckIn = async (customerId: string, lan = 0) => {
     setCheckingIn(customerId)
     let viTri: Fix
     try {
       viTri = await docViTriTotNhat(navigator.geolocation)
     } catch (err) {
-      toast({ title: "Không lấy được vị trí", description: errorMessage(err), variant: "destructive" })
       setCheckingIn(null)
+      if (laLoiDinhVi(err)) {
+        setLoiCheckIn({ customerId, loi: { code: err.code, message: errorMessage(err) }, lan })
+        return
+      }
+      toast({ title: "Không lấy được vị trí", description: errorMessage(err), variant: "destructive" })
       return
     }
+    setLoiCheckIn(null)
     try {
       const now = new Date()
       await supabase.from("visit_logs").insert({
@@ -480,6 +489,7 @@ export default function PjpPage() {
                         <Button
                           size="sm"
                           onClick={() => handleCheckIn(route.customer_id)}
+                          data-testid={`check-in-${route.customer_id}`}
                           disabled={checkingIn === route.customer_id}
                           className="text-xs"
                         >
@@ -576,6 +586,16 @@ export default function PjpPage() {
           </Button>
         </div>
       )}
+
+      <HopChuaBatDinhVi
+        loi={loiCheckIn?.loi ?? null}
+        tieuDe={`Check-in: ${routes.find((r) => r.customer_id === loiCheckIn?.customerId)?.customer?.store_name ?? "khách hàng"}`}
+        onDong={() => setLoiCheckIn(null)}
+        onThuLai={() => loiCheckIn && handleCheckIn(loiCheckIn.customerId, loiCheckIn.lan + 1)}
+        dangThu={!!loiCheckIn && checkingIn === loiCheckIn.customerId}
+        daThuLai={(loiCheckIn?.lan ?? 0) > 0}
+        hauQua="Chưa check-in được khi chưa có vị trí."
+      />
 
       {/* Summary per day */}
       <Card>

@@ -26,6 +26,7 @@ import { ghiPhaiTrungDong } from "@/lib/db/must-write"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { canRepinStore, repinQuestion, type Fix } from "@/lib/customers/photos"
 import { cauSaiSo, docViTriTotNhat } from "@/lib/customers/vi-tri"
+import { HopChuaBatDinhVi, laLoiDinhVi, type LoiDinhVi } from "@/components/customers/chua-bat-dinh-vi"
 
 interface CustomerFormProps {
   customer?: Customer
@@ -88,6 +89,8 @@ export function CustomerForm({ customer, groups, nextHref, initialPhone, initial
   const [viTriVuaDoc, setViTriVuaDoc] = useState<Fix | null>(null)
   /** Sửa khách: vị trí vừa đọc, chờ đồng ý ghim / dời. */
   const [hoiGhim, setHoiGhim] = useState<{ fix: Fix; movedMeters: number | null } | null>(null)
+  /** "Định vị" không đọc được vị trí → hộp "Chưa bật định vị" (chủ nhà 11/12/2026); `lan` = số lần đã bấm lại. */
+  const [loiDinhVi, setLoiDinhVi] = useState<{ loi: LoiDinhVi; lan: number } | null>(null)
   const [dangGhim, setDangGhim] = useState(false)
   const [pjpRoutes, setPjpRoutes] = useState<PjpRouteDisplay[]>([])
   const [salesRoutes, setSalesRoutes] = useState<Array<{ code: string; name: string }>>([])
@@ -158,18 +161,21 @@ export function CustomerForm({ customer, groups, nextHref, initialPhone, initial
   /* "Định vị" — chủ nhà 23/11/2026 (Ghé thăm "Chị Nga 81" báo cách điểm bán 75,82 km): bản cũ GHI ĐÈ vị trí điểm bán ngay
      khi bấm, không hỏi, không xét sai số — bấm ở văn phòng / trên máy tính (định vị theo mạng, lệch hàng chục km) là điểm
      bán dời đi mà không ai biết. Nay cùng luật với khối Ảnh điểm bán: đọc bằng `docViTriTotNhat`, sai số quá
-     `MAX_PIN_ACCURACY_M` thì không nhận (`canRepinStore`), sửa khách thì HỎI trước (dời bao xa — `repinQuestion`). */
-  const handleGetGps = async () => {
+     `MAX_PIN_ACCURACY_M` thì không nhận (`canRepinStore`), sửa khách thì HỎI trước (dời bao xa — `repinQuestion`).
+     Không đọc được vị trí (tắt Vị trí / chưa cho phép…) → hộp "Chưa bật định vị": các bước bật + nút bấm lại. */
+  const handleGetGps = async (lan = 0) => {
     setGpsLoading(true)
     let fix: Fix
     try {
       fix = await docViTriTotNhat(typeof navigator !== "undefined" ? navigator.geolocation : null)
     } catch (err) {
-      toast({ title: "Không lấy được vị trí", description: errorMessage(err), variant: "destructive" })
+      if (laLoiDinhVi(err)) setLoiDinhVi({ loi: { code: err.code, message: errorMessage(err) }, lan })
+      else toast({ title: "Không lấy được vị trí", description: errorMessage(err), variant: "destructive" })
       return
     } finally {
       setGpsLoading(false)
     }
+    setLoiDinhVi(null)
     const daLuu = { lat: form.gps_lat ? Number(form.gps_lat) : null, lng: form.gps_lng ? Number(form.gps_lng) : null }
     const r = canRepinStore(customer ? daLuu : { lat: null, lng: null }, fix)
     if (!r.ok) {
@@ -422,9 +428,10 @@ export function CustomerForm({ customer, groups, nextHref, initialPhone, initial
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={handleGetGps}
+                    onClick={() => handleGetGps()}
                     disabled={gpsLoading}
                     className="h-7 text-xs gap-1"
+                    data-testid="cf-dinh-vi"
                   >
                     <Navigation className="h-3 w-3" />
                     {gpsLoading ? "Đang định vị..." : "Định vị"}
@@ -626,15 +633,27 @@ export function CustomerForm({ customer, groups, nextHref, initialPhone, initial
     />
   )
 
+  const hopDinhVi = (
+    <HopChuaBatDinhVi
+      loi={loiDinhVi?.loi ?? null}
+      tieuDe="Định vị điểm bán"
+      onDong={() => setLoiDinhVi(null)}
+      onThuLai={() => handleGetGps((loiDinhVi?.lan ?? 0) + 1)}
+      dangThu={gpsLoading}
+      daThuLai={(loiDinhVi?.lan ?? 0) > 0}
+      hauQua={customer ? "Vị trí điểm bán giữ nguyên." : "Khách vẫn lưu được, chỉ là chưa có vị trí điểm bán."}
+    />
+  )
+
   // Trong hộp thoại (tạo nhanh / sửa ở POS): hộp thoại đã có tiêu đề — không lồng thêm một thẻ.
-  if (trongHop) return <>{bieuMau}{khungTuyen}{hopGhim}</>
+  if (trongHop) return <>{bieuMau}{khungTuyen}{hopGhim}{hopDinhVi}</>
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{customer ? "Cập nhật khách hàng" : "Thêm khách hàng mới"}</CardTitle>
       </CardHeader>
-      <CardContent>{bieuMau}{khungTuyen}{hopGhim}</CardContent>
+      <CardContent>{bieuMau}{khungTuyen}{hopGhim}{hopDinhVi}</CardContent>
     </Card>
   )
 }

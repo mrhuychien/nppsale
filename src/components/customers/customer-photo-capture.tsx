@@ -46,6 +46,8 @@ import {
 import { formatDate, formatDateTime } from "@/lib/utils"
 import { errorMessage } from "@/lib/errors"
 import { ghiPhaiTrungDong } from "@/lib/db/must-write"
+import { cauLoiViTri, loaiMay, mayDangDung } from "@/lib/customers/vi-tri"
+import { ChuaBatDinhVi, type LoiDinhVi } from "@/components/customers/chua-bat-dinh-vi"
 
 export type CustomerPhoto = {
   id: string
@@ -99,6 +101,9 @@ function cleanupPhotoFiles(paths: Array<string | null>): void {
  *
  * DUYỆT (mig 244, chủ nhà 12/10/2026): người duyệt bấm "Duyệt ảnh + vị trí" là khoá; từ đó NV chụp lại / xoá / dời
  * vị trí thành YÊU CẦU chờ duyệt (ảnh cũ giữ nguyên tới lúc duyệt). Người duyệt sửa thẳng, duyệt / từ chối yêu cầu.
+ *
+ * CHƯA BẬT ĐỊNH VỊ (chủ nhà 11/12/2026): điện thoại không đọc được vị trí → khung `ChuaBatDinhVi` (các bước bật cho đúng
+ * máy + nút xin lại vị trí) thay cho câu tiếng Anh của trình duyệt. Máy tính (văn phòng duyệt ảnh) chỉ một dòng.
  */
 export function CustomerPhotoCapture({
   customerId,
@@ -120,8 +125,11 @@ export function CustomerPhotoCapture({
   /** Ô đang tải lên (chụp mới hoặc chụp lại); null = rảnh. Trong lúc đó khoá mọi nút chụp / xoá. */
   const [uploading, setUploading] = useState<number | null>(null)
   const [fix, setFix] = useState<Fix | null>(null)
-  const [gpsError, setGpsError] = useState<string | null>(null)
+  /** Lần đọc vị trí vừa hỏng (mã + câu tiếng Việt) — giữ trong lúc đọc lại, đọc được thì xoá. */
+  const [gpsLoi, setGpsLoi] = useState<LoiDinhVi | null>(null)
   const [gpsBusy, setGpsBusy] = useState(false)
+  /** Số lần bấm nút của khung "Chưa bật định vị" — bấm rồi vẫn hỏng thì khung nói thẳng. */
+  const [lanBatViTri, setLanBatViTri] = useState(0)
   const [deleting, setDeleting] = useState<CustomerPhoto | null>(null)
   /** Xoá tấm ảnh đã ghim vị trí: xoá luôn vị trí điểm bán? Mặc định có — ảnh với vị trí là một cặp. */
   const [alsoClearPin, setAlsoClearPin] = useState(true)
@@ -191,7 +199,7 @@ export function CustomerPhotoCapture({
    */
   const readFix = useCallback((then?: (f: Fix | null) => void, fresh = false) => {
     if (!navigator.geolocation) {
-      setGpsError("Máy không hỗ trợ định vị")
+      setGpsLoi({ code: 0, message: cauLoiViTri({ code: 0 }) })
       then?.(null)
       return
     }
@@ -200,14 +208,15 @@ export function CustomerPhotoCapture({
       (pos) => {
         const f = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }
         setFix(f)
-        setGpsError(null)
+        setGpsLoi(null)
         setGpsBusy(false)
         then?.(f)
       },
       (err) => {
         // Không chặn chụp ảnh: máy tắt định vị vẫn phải nộp được ảnh,
         // chỉ là tấm đó không mang giá trị bằng chứng vị trí.
-        setGpsError(err.message || "Không lấy được vị trí")
+        // Câu tiếng Việt theo mã — câu trình duyệt gửi kèm là tiếng Anh ("User denied Geolocation").
+        setGpsLoi({ code: err.code, message: cauLoiViTri(err) })
         setGpsBusy(false)
         then?.(null)
       },
@@ -493,7 +502,7 @@ export function CustomerPhotoCapture({
           </span>
         ) : (
           <button type="button" onClick={() => readFix()} className="tap text-xs font-semibold text-primary underline">
-            {gpsError ? `Không có vị trí — thử lại` : "Lấy vị trí"}
+            {gpsLoi ? `Không có vị trí — thử lại` : "Lấy vị trí"}
           </button>
         )}
       </div>
@@ -677,12 +686,25 @@ export function CustomerPhotoCapture({
           )}
         </div>
       )}
-      {gpsError && (
-        <p className="flex items-start gap-1.5 text-xs text-on-surface-variant">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          {gpsError} — ảnh vẫn lưu được nhưng sẽ không có toạ độ.
-        </p>
-      )}
+      {gpsLoi &&
+        (loaiMay(mayDangDung()) === "may-tinh" ? (
+          <p className="flex items-start gap-1.5 text-xs text-on-surface-variant" data-testid="loi-vi-tri-anh">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {gpsLoi.message} Ảnh vẫn lưu được nhưng sẽ không có toạ độ.
+          </p>
+        ) : (
+          <ChuaBatDinhVi
+            loi={gpsLoi}
+            onThuLai={() => {
+              setLanBatViTri((n) => n + 1)
+              // Gọi ngay trong lúc bấm (không qua effect): Android Chrome chỉ hỏi bật vị trí khi có thao tác bấm.
+              readFix(undefined, true)
+            }}
+            dangThu={gpsBusy}
+            daThuLai={lanBatViTri > 0}
+            hauQua="Ảnh vẫn chụp được nhưng sẽ không có toạ độ."
+          />
+        ))}
 
       {loading ? (
         <div className="h-28 animate-pulse rounded-xl bg-surface-container" />

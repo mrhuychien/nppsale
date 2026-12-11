@@ -796,6 +796,30 @@ Chủ nhà 23/11/2026 (Ghé thăm "Chị Nga 81": check-in 20.916420, 106.341170
 - Bộ thử: `tests/vi-tri-check-in.test.ts`, `e2e/vi-tri-check-in.spec.ts` (Playwright `setGeolocation` đẩy lần đọc mới vào
   `watchPosition` đang chạy — bài "GPS bắt sóng" dựa vào đó; ghim đồng hồ SAU `dangNhap`, vì `dangNhap` đặt 30/09/2026).
 
+### Chưa bật định vị: khung hướng dẫn + nút bật
+Chủ nhà 11/12/2026: *"Phần vào Khách hàng check in / chụp ảnh định vị, nếu người dùng chưa bật định vị trên điện thoại, hiện
+thông báo rõ và có nút ấn để nhảy sang phần bật định vị điện thoại"*.
+- **Trang web KHÔNG mở được Cài đặt của máy**: iPhone không có đường nào (`App-Prefs:` Safari báo địa chỉ không hợp lệ); Android
+  `intent:` chỉ mở được màn có khai BROWSABLE — màn Cài đặt vị trí không khai, bấm không ra gì. Đừng thêm link kiểu ấy.
+- Đường bật bằng MỘT lần bấm chỉ có ở **Android Chrome / Samsung Internet / Cốc Cốc** (không phải khung web trong app — user agent
+  có `; wv)`): XIN VỊ TRÍ TRONG LÚC BẤM → Chrome tự hiện hộp "bật vị trí thiết bị" của Google, bấm Đồng ý là xong. Mã Chrome
+  (`components/permissions/contexts/geolocation_permission_context_android.cc`, `CanShowLocationSettingsDialog`): trang không phải
+  công cụ tìm kiếm mặc định PHẢI có thao tác bấm; bấm "Không" ở hộp ấy thì Chrome thôi hỏi 7 → 30 → 90 ngày cho MỌI trang (khung
+  vẫn có các bước bật tay). Nút ấy tên **"Bật định vị"**, đứng TRƯỚC các bước. Gọi đọc vị trí THẲNG trong hàm bấm, hoặc effect
+  chạy ngay sau lần bấm (kích hoạt người dùng còn ~5 giây) — đừng chờ mạng / hẹn giờ rồi mới xin.
+- Android: máy tắt Vị trí mà yêu cầu không kèm thao tác bấm (đọc lúc mở trang) → Chrome từ chối ngay, mã 1 — y như "chưa cho
+  phép"; Permissions API cũng báo như nhau → không phân biệt được: câu mã 1 nói cả hai (`cauLoiViTri`), khung cũng vậy.
+- iPhone / Zalo / Facebook / máy tính: các bước cho ĐÚNG máy + trình duyệt đang dùng (`huongDanBatViTri`, `trinhDuyet`, `loaiMay` —
+  `src/lib/customers/vi-tri.ts`), nút "Thử lại" SAU các bước + nói thẳng "iPhone không cho trang web tự mở Cài đặt". Mã 0 (không
+  hỗ trợ) → không có nút. Lý do theo mã: `lyDoMatViTri` (1, 2 → chưa bật; 3 → hết giờ; 0 → không hỗ trợ; huỷ −1 → không hiện).
+- Khung dùng chung `ChuaBatDinhVi` / `HopChuaBatDinhVi` (`src/components/customers/chua-bat-dinh-vi.tsx`) ở năm chỗ: hộp Ghé thăm
+  (khung thay dòng lỗi, vẫn Ghi nhận được — không toạ độ), khối Ảnh điểm bán (điện thoại: khung; MÁY TÍNH — văn phòng duyệt ảnh,
+  tự đọc vị trí lúc mở khách — chỉ một dòng tiếng Việt, đừng bung khung ở đó), Check-in Đi tuyến (hộp "Check-in: <khách>", chưa
+  ghi gì), Định vị ở form khách (hộp "Định vị điểm bán"), tạo nhanh khách điện thoại (khung ngay dưới nút). Bấm rồi vẫn hỏng →
+  "Vẫn chưa lấy được vị trí — bật theo các bước rồi bấm lại." Thêm chỗ đọc vị trí mới thì dùng khung này, đừng toast trần.
+- E2E: "máy tắt định vị" = KHÔNG cấp quyền vị trí (Chromium từ chối ngay, mã 1); "bật" = `grantPermissions` + `setGeolocation` rồi
+  bấm nút. Bộ thử: `tests/chua-bat-dinh-vi.test.ts`, `e2e/chua-bat-dinh-vi.spec.ts`.
+
 ## 2. Git / phát hành
 - Chủ nhà chốt 25/09/2026: *"tạo branch mới upv2 để tao phát triển tiếp các tính năng, thử nghiệm kỹ
   trên branch preview rồi mới đẩy lên production"*.

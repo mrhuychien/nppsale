@@ -40,7 +40,8 @@ export function cauLoiViTri(err: { code?: number; message?: string } | null | un
     case 0:
       return "Máy không hỗ trợ định vị."
     case 1:
-      return "Chưa cho phép lấy vị trí — mở quyền Vị trí cho trình duyệt (hoặc ứng dụng) rồi thử lại."
+      // Android: máy TẮT vị trí cũng ra mã này (Chrome từ chối thay — xem `huongDanBatViTri`), không chỉ "chưa cho phép".
+      return "Máy đang tắt định vị hoặc chưa cho phép lấy vị trí — bật Vị trí, cho phép lấy vị trí rồi thử lại."
     case 2:
       return "Máy chưa xác định được vị trí — bật Vị trí (GPS) của máy rồi thử lại."
     case 3:
@@ -192,6 +193,212 @@ export function cauSaiSoLon(saiSoM: number, may: MayDung = { ua: "" }): string {
     `Máy chỉ cho vị trí GẦN ĐÚNG (sai số ${ss}) — thường do đang tắt "Vị trí chính xác"; toạ độ ấy có thể nằm ở ` +
     `quận / thành phố khác. ${cachBatViTriChinhXac(may)} Bật xong bấm Lấy lại vị trí.`
   )
+}
+
+/*
+ * ─── CHƯA BẬT ĐỊNH VỊ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ * Chủ nhà 11/12/2026: "Phần vào Khách hàng check in / chụp ảnh định vị, nếu người dùng chưa bật định vị trên điện thoại, hiện
+ * thông báo rõ và có nút ấn để nhảy sang phần bật định vị điện thoại".
+ *
+ * Trang web KHÔNG tự mở được Cài đặt của máy:
+ *   · iPhone: không có đường nào cho trang web (link `App-Prefs:` Safari báo "địa chỉ không hợp lệ", iOS 18 chặn cả app).
+ *   · Android: link `intent:` chỉ mở được màn có khai BROWSABLE — màn Cài đặt vị trí không khai, Chrome bấm không ra gì.
+ * Cái làm được trên Android: XIN VỊ TRÍ NGAY SAU MỘT LẦN BẤM là Chrome tự hiện hộp "bật vị trí thiết bị" của Google — bấm Đồng ý
+ * là xong, khỏi vào Cài đặt. Luật trong mã Chrome (components/permissions/contexts/geolocation_permission_context_android.cc,
+ * `CanShowLocationSettingsDialog` / `IsLocationAccessPossible`):
+ *   · trang không phải công cụ tìm kiếm mặc định thì phải có THAO TÁC BẤM — đọc vị trí lúc mở trang mà máy tắt vị trí là bị từ
+ *     chối ngay (mã 1), không hỏi gì;
+ *   · đã bấm "Không" ở hộp ấy thì Chrome thôi hỏi 7 ngày (rồi 30, 90 ngày) cho MỌI trang — yêu cầu bị từ chối ngay (mã 1).
+ * Vì thế trên Android mã 1 vừa là "chưa cho phép" vừa là "máy tắt vị trí" — Permissions API báo 'denied' cho cả hai, không phân
+ * biệt được: khung nói cả hai, nút xin lại vị trí (Chrome hỏi bật nếu còn hỏi được), các bước bật tay theo thứ tự hay gặp.
+ * iPhone / Zalo / Facebook / máy tính: các bước cho ĐÚNG máy + trình duyệt đang dùng, nút Thử lại.
+ * Khung: `ChuaBatDinhVi` / `HopChuaBatDinhVi` (src/components/customers/chua-bat-dinh-vi.tsx).
+ */
+
+/** Vì sao không có vị trí: tắt / chưa cho phép (mã 1, 2) · chờ quá lâu (3) · trình duyệt không có định vị (0). */
+export type LyDoMatViTri = "chua-bat" | "het-gio" | "khong-ho-tro"
+
+/** Lỗi đọc vị trí → lý do để hiện khung; null = không phải lỗi định vị (huỷ -1, lỗi khác) — nơi gọi báo như cũ. */
+export function lyDoMatViTri(loi: { code?: number } | null | undefined): LyDoMatViTri | null {
+  switch (loi?.code) {
+    case 0:
+      return "khong-ho-tro"
+    case 1:
+    case 2:
+      return "chua-bat"
+    case 3:
+      return "het-gio"
+    default:
+      return null
+  }
+}
+
+/** Trình duyệt / app đang mở trang — mỗi nơi một chỗ bật quyền vị trí. */
+export type TrinhDuyet = "safari" | "chrome" | "samsung" | "coccoc" | "zalo" | "facebook" | "khac"
+
+export function trinhDuyet(ua: string): TrinhDuyet {
+  if (/Zalo/i.test(ua)) return "zalo"
+  if (/FBAN|FBAV|FB_IAB|Instagram/i.test(ua)) return "facebook"
+  // Samsung Internet, Cốc Cốc cũng mang chữ "Chrome/" — xét trước.
+  if (/SamsungBrowser/i.test(ua)) return "samsung"
+  if (/coc_coc_browser/i.test(ua)) return "coccoc"
+  if (/CriOS|Chrome\//.test(ua)) return "chrome"
+  if (/Safari/.test(ua)) return "safari"
+  return "khac"
+}
+
+const TEN_TRINH_DUYET: Record<TrinhDuyet, string> = {
+  safari: "Safari",
+  chrome: "Chrome",
+  samsung: "Samsung Internet",
+  coccoc: "Cốc Cốc",
+  zalo: "Zalo",
+  facebook: "Facebook",
+  khac: "",
+}
+
+export type HuongDanViTri = {
+  tieuDe: string
+  /** Vì sao (một câu). */
+  cau: string
+  /** "iPhone · Safari", "Android · Chrome", "Máy tính"… — các bước viết cho máy này. */
+  tenMay: string
+  /** Dòng đầu danh sách bước. */
+  tieuDeBuoc: string
+  buoc: string[]
+  /** Nhãn nút xin lại vị trí; null = bấm lại cũng vô ích (trình duyệt không có định vị). */
+  nut: string | null
+  /** Một dòng dưới nút: bấm thì máy làm gì / vì sao không tự mở được Cài đặt. */
+  ghiChuNut: string
+  /** Nút đứng TRƯỚC các bước — Android Chrome: nút chính là đường bật (Chrome hỏi bật), các bước là đường dự phòng. */
+  nutTruoc: boolean
+}
+
+const BAT_NHANH_ANDROID = "Kéo thanh thông báo từ đỉnh màn hình xuống, bấm ô Vị trí cho sáng lên."
+const DICH_VU_IOS = "Mở Cài đặt → Quyền riêng tư & Bảo mật → Dịch vụ định vị → bật Dịch vụ định vị."
+const RA_CHO_THOANG = "Ra chỗ thoáng (trước cửa hàng, không đứng sâu trong nhà) rồi bấm Thử lại."
+
+/**
+ * Nội dung khung "Chưa bật định vị" theo lý do + máy + trình duyệt đang dùng (đọc user agent). `trang` = tên miền đang mở
+ * (`location.host`) — tên người dùng thấy trong danh sách trang bị chặn của Chrome.
+ */
+export function huongDanBatViTri(lyDo: LyDoMatViTri, may: MayDung, trang = "trang này"): HuongDanViTri {
+  const { ua } = may
+  const loai = loaiMay(may)
+  const td = trinhDuyet(ua)
+  const thietBi = loai === "ios" ? (/iPad/.test(ua) || /Macintosh/.test(ua) ? "iPad" : "iPhone") : loai === "android" ? "Android" : ""
+  const tenTd = TEN_TRINH_DUYET[td]
+  const tenMay = loai === "may-tinh" ? "Máy tính" : tenTd ? `${thietBi} · ${tenTd}` : thietBi
+  // Chrome hỏi bật vị trí (hộp của Google) — có ở trình duyệt Android dựng trên Chrome, không có ở khung web trong app (Zalo,
+  // Facebook — user agent mang "; wv)").
+  const chromeHoiBat =
+    loai === "android" && (td === "chrome" || td === "samsung" || td === "coccoc") && !/;\s*wv\)/.test(ua)
+
+  if (lyDo === "khong-ho-tro") {
+    return {
+      tieuDe: "Máy không hỗ trợ định vị",
+      cau: "Trình duyệt này không lấy được vị trí.",
+      tenMay,
+      tieuDeBuoc: "Cách xử lý:",
+      buoc: [
+        loai === "may-tinh"
+          ? "Mở app bằng Chrome hoặc Edge rồi làm lại."
+          : "Mở app bằng Chrome (Android) hoặc Safari (iPhone) rồi làm lại.",
+      ],
+      nut: null,
+      ghiChuNut: "",
+      nutTruoc: false,
+    }
+  }
+
+  if (lyDo === "het-gio") {
+    const buoc =
+      loai === "android"
+        ? [BAT_NHANH_ANDROID, RA_CHO_THOANG]
+        : loai === "ios"
+          ? ["Kiểm tra Cài đặt → Quyền riêng tư & Bảo mật → Dịch vụ định vị đang bật.", RA_CHO_THOANG]
+          : ["Bấm Thử lại; vẫn không được thì làm bằng điện thoại."]
+    return {
+      tieuDe: "Chưa bắt được vị trí",
+      cau: "Đã chờ mà máy chưa trả vị trí — thường do đang tắt Vị trí (GPS) hoặc đứng chỗ khuất.",
+      tenMay,
+      tieuDeBuoc: `Cách xử lý (${tenMay}):`,
+      buoc,
+      nut: "Thử lại",
+      ghiChuNut: "",
+      nutTruoc: false,
+    }
+  }
+
+  // Chưa bật / chưa cho phép.
+  let buoc: string[]
+  if (loai === "android") {
+    if (td === "chrome") {
+      buoc = [
+        BAT_NHANH_ANDROID,
+        `Vẫn không được: mở Chrome → ⋮ → Cài đặt → Cài đặt trang web → Vị trí → bật; ${trang} nằm ở mục Bị chặn thì bấm vào → Cho phép.`,
+        "Máy hỏi cho Chrome dùng vị trí thì chọn Trong khi dùng ứng dụng.",
+      ]
+    } else if (td === "zalo" || td === "facebook") {
+      const app = tenTd
+      buoc = [
+        BAT_NHANH_ANDROID,
+        `Cài đặt → Ứng dụng → ${app} → Quyền → Vị trí → Chỉ cho phép khi dùng ứng dụng.`,
+        "Hoặc mở bằng Chrome: bấm ⋮ ở góc trên → Mở bằng trình duyệt.",
+      ]
+    } else {
+      const app = tenTd || "trình duyệt đang dùng"
+      buoc = [
+        BAT_NHANH_ANDROID,
+        `Vẫn không được: Cài đặt → Ứng dụng → ${app} → Quyền → Vị trí → Chỉ cho phép khi dùng ứng dụng.`,
+        `${tenTd || "Trình duyệt"} hỏi cho trang dùng vị trí thì chọn Cho phép.`,
+      ]
+    }
+  } else if (loai === "ios") {
+    if (td === "safari") {
+      buoc = [
+        DICH_VU_IOS,
+        "Cùng màn ấy, kéo xuống Trang web Safari → chọn Khi dùng ứng dụng, bật Vị trí chính xác.",
+        "Quay lại app, bấm Thử lại — Safari hỏi thì chọn Cho phép.",
+        "Lỡ chọn Không cho phép: bấm nút bên trái thanh địa chỉ (aA) → Cài đặt trang web → Vị trí → Cho phép.",
+      ]
+    } else if (td === "zalo" || td === "facebook") {
+      buoc = [
+        DICH_VU_IOS,
+        `Cùng màn ấy, chọn ${tenTd} → Khi dùng ứng dụng, bật Vị trí chính xác.`,
+        "Quay lại, bấm Thử lại. Vẫn không được: mở bằng Safari (bấm ⋯ ở góc trên → Mở bằng trình duyệt).",
+      ]
+    } else {
+      const app = tenTd || "trình duyệt đang dùng"
+      buoc = [
+        DICH_VU_IOS,
+        `Cùng màn ấy, chọn ${app} → Khi dùng ứng dụng, bật Vị trí chính xác.`,
+        `Quay lại app, bấm Thử lại — ${tenTd || "trình duyệt"} hỏi thì chọn Cho phép.`,
+      ]
+    }
+  } else {
+    buoc = [
+      "Bấm biểu tượng ở đầu thanh địa chỉ (ổ khoá / cài đặt trang) → Vị trí → Cho phép, rồi bấm Thử lại.",
+      "Máy tính định vị theo mạng nên có thể lệch xa — check-in, ghim vị trí nên làm bằng điện thoại.",
+    ]
+  }
+
+  return {
+    tieuDe: "Chưa bật định vị",
+    cau: loai === "may-tinh" ? "Trình duyệt chưa cho trang lấy vị trí." : "Điện thoại đang tắt Vị trí, hoặc chưa cho app lấy vị trí.",
+    tenMay,
+    tieuDeBuoc: chromeHoiBat ? `Không thấy máy hỏi? Bật tay (${tenMay}):` : `Cách bật (${tenMay}):`,
+    buoc,
+    nut: chromeHoiBat ? "Bật định vị" : "Thử lại",
+    ghiChuNut: chromeHoiBat
+      ? "Bấm nút — máy hỏi bật vị trí thì chọn Đồng ý / Bật."
+      : loai === "ios"
+        ? `${thietBi} không cho trang web tự mở Cài đặt — bật theo các bước trên rồi bấm Thử lại.`
+        : loai === "android"
+          ? "Bật theo các bước trên rồi bấm Thử lại."
+          : "",
+    nutTruoc: chromeHoiBat,
+  }
 }
 
 export type DanhGiaCheckIn =

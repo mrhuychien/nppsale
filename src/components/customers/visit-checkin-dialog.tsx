@@ -20,6 +20,7 @@ import {
   cauHoiCheckIn, cauSaiSoLon, danhGiaCheckIn, docViTriTotNhat, linkBanDo, mayDangDung, saiSoLon, toaDoText,
 } from "@/lib/customers/vi-tri"
 import { vnDateKey } from "@/lib/orders/status-tone"
+import { ChuaBatDinhVi, laLoiDinhVi, type LoiDinhVi } from "@/components/customers/chua-bat-dinh-vi"
 
 interface VisitCheckinDialogProps {
   open: boolean
@@ -48,6 +49,9 @@ const RESULT_OPTIONS: { value: VisitResult; label: string }[] = [
  *   `docViTriTotNhat` (theo dõi vài giây, lấy lần sai số nhỏ nhất — lần đọc đầu của điện thoại hay là định vị theo mạng),
  *   hiện SAI SỐ, hiện vị trí điểm bán ĐANG LƯU kèm link bản đồ của cả hai điểm (khoảng cách đo tới điểm ấy, không phải tới
  *   chỗ Google tìm theo địa chỉ), sai số lớn thì nói thẳng + nút Lấy lại vị trí. Luật: `@/lib/customers/vi-tri`.
+ *
+ * ⚠ CHƯA BẬT ĐỊNH VỊ (chủ nhà 11/12/2026): không đọc được vị trí (tắt Vị trí / chưa cho phép / hết giờ) thì hiện khung
+ *   `ChuaBatDinhVi` — các bước bật cho đúng máy + nút xin lại vị trí — thay cho một dòng chữ đỏ. Vẫn ghi nhận được.
  */
 export function VisitCheckinDialog({
   open,
@@ -63,7 +67,8 @@ export function VisitCheckinDialog({
   /** Lần đọc tốt nhất tới giờ (đang tinh chỉnh thì vẫn hiện). */
   const [fix, setFix] = useState<Fix | null>(null)
   const [gpsLoading, setGpsLoading] = useState(false)
-  const [gpsError, setGpsError] = useState<string | null>(null)
+  /** Lần đọc vừa hỏng — GIỮ trong lúc đọc lại để khung "Chưa bật định vị" không chớp mất; đọc được thì xoá. */
+  const [gpsLoi, setGpsLoi] = useState<LoiDinhVi | null>(null)
   /** Tăng để đọc lại vị trí (nút "Lấy lại vị trí"). */
   const [luotDoc, setLuotDoc] = useState(0)
   const [result, setResult] = useState<VisitResult>("no_order")
@@ -97,7 +102,7 @@ export function VisitCheckinDialog({
   useEffect(() => {
     if (open) return
     setFix(null)
-    setGpsError(null)
+    setGpsLoi(null)
     setGpsLoading(false)
     setResult("no_order")
     setNotes("")
@@ -105,28 +110,31 @@ export function VisitCheckinDialog({
     setLuotDoc(0)
   }, [open])
 
-  // Đọc vị trí khi mở hộp và mỗi lần bấm "Lấy lại vị trí" — đọc MỚI, bỏ số cũ (người đã đi chỗ khác).
+  // Đọc vị trí khi mở hộp và mỗi lần bấm "Lấy lại vị trí" / nút của khung "Chưa bật định vị" — đọc MỚI, bỏ số cũ (người
+  // đã đi chỗ khác). Chạy ngay sau lần bấm ấy nên Android Chrome còn hiện được hộp "bật vị trí" của nó.
   useEffect(() => {
     if (!open) return
     const huy = new AbortController()
     setFix(null)
-    setGpsError(null)
     setGpsLoading(true)
     docViTriTotNhat(typeof navigator !== "undefined" ? navigator.geolocation : null, { onDoc: setFix, signal: huy.signal })
       .then((f) => {
         if (huy.signal.aborted) return
         setFix(f)
+        setGpsLoi(null)
         setGpsLoading(false)
       })
       .catch((e) => {
         if (huy.signal.aborted) return
-        setGpsError(errorMessage(e, "Không lấy được vị trí"))
+        setGpsLoi(laLoiDinhVi(e) ? { code: e.code, message: errorMessage(e) } : { code: -2, message: errorMessage(e, "Không lấy được vị trí") })
         setGpsLoading(false)
       })
     return () => huy.abort()
   }, [open, luotDoc])
 
   const danhGia = fix ? danhGiaCheckIn(fix, customerCoords) : null
+  /** Khung "Chưa bật định vị" thay cho dòng lỗi — có nút xin lại vị trí riêng. */
+  const hienKhung = !fix && !!gpsLoi && laLoiDinhVi(gpsLoi)
 
   const handleSubmit = async () => {
     if (!user?.org_id || !user.id) {
@@ -214,7 +222,7 @@ export function VisitCheckinDialog({
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 text-primary" />
               <p className="text-sm font-semibold">Vị trí check-in</p>
-              {!gpsLoading && (
+              {!gpsLoading && !hienKhung && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -238,10 +246,18 @@ export function VisitCheckinDialog({
                   Bản đồ <ExternalLink className="h-3 w-3" />
                 </a>
               </p>
+            ) : hienKhung && gpsLoi ? (
+              <ChuaBatDinhVi
+                loi={gpsLoi}
+                onThuLai={() => setLuotDoc((n) => n + 1)}
+                dangThu={gpsLoading}
+                daThuLai={luotDoc > 0}
+                hauQua="Ghi nhận lúc này sẽ không có toạ độ check-in."
+              />
             ) : !gpsLoading ? (
-              <p className="text-xs text-destructive">{gpsError || "Chưa có"}</p>
+              <p className="text-xs text-destructive">{gpsLoi?.message || "Chưa có"}</p>
             ) : null}
-            {gpsLoading && (
+            {gpsLoading && !hienKhung && (
               <p className="text-xs text-muted-foreground flex items-center gap-1.5">
                 <Loader2 className="h-3 w-3 animate-spin" /> {fix ? "Đang lấy vị trí chính xác hơn..." : "Đang lấy vị trí..."}
               </p>

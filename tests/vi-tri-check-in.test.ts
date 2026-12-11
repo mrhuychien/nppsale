@@ -80,7 +80,8 @@ describe("đọc vị trí: theo dõi vài giây, lấy lần sai số nhỏ nh�
     const p1 = docViTriTotNhat(g1.geo)
     g1.hong(1, "User denied Geolocation")
     await expect(p1).rejects.toBeInstanceOf(LoiViTri)
-    await expect(p1).rejects.toThrow("Chưa cho phép lấy vị trí")
+    await expect(p1).rejects.toThrow("Máy đang tắt định vị hoặc chưa cho phép lấy vị trí")
+    await expect(p1).rejects.toMatchObject({ code: 1 })
 
     vi.useFakeTimers()
     const g2 = geoGia()
@@ -168,7 +169,10 @@ describe("đối chiếu check-in với vị trí điểm bán đang lưu (danhG
 
 describe("câu chữ", () => {
   it("lỗi định vị nói tiếng Việt theo mã (trình duyệt báo tiếng Anh)", () => {
-    expect(cauLoiViTri({ code: 1, message: "User denied Geolocation" })).toMatch(/^Chưa cho phép lấy vị trí/)
+    // Mã 1 trên Android còn là "máy TẮT vị trí" (Chrome từ chối thay khi không có thao tác bấm) — nói cả hai (11/12/2026).
+    expect(cauLoiViTri({ code: 1, message: "User denied Geolocation" })).toBe(
+      "Máy đang tắt định vị hoặc chưa cho phép lấy vị trí — bật Vị trí, cho phép lấy vị trí rồi thử lại."
+    )
     expect(cauLoiViTri({ code: 2 })).toMatch(/^Máy chưa xác định được vị trí/)
     expect(cauLoiViTri({ code: 3 })).toMatch(/^Chờ vị trí quá lâu/)
     expect(cauLoiViTri({ code: 0 })).toBe("Máy không hỗ trợ định vị.")

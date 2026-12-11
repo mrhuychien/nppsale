@@ -23,6 +23,7 @@ import { useToast } from "@/hooks/use-toast"
 import { errorMessage } from "@/lib/errors"
 import { canRepinStore, type Fix } from "@/lib/customers/photos"
 import { cauSaiSo, docViTriTotNhat } from "@/lib/customers/vi-tri"
+import { ChuaBatDinhVi, laLoiDinhVi, type LoiDinhVi } from "@/components/customers/chua-bat-dinh-vi"
 import { cn, formatCurrency } from "@/lib/utils"
 import {
   KhachDaCo, LUA_CHON_PHUONG_XA, cauNhanKhach, chuanHoaSdt, coLoi, dinhDangSdt, khachChoPhieu, laSdtHopLe, loiKhachMoi,
@@ -132,6 +133,8 @@ export function TaoKhachDienThoai({
   const [daThu, setDaThu] = useState(false)
   const [gps, setGps] = useState<Fix | null>(null)
   const [dangDinhVi, setDangDinhVi] = useState(false)
+  /** Không đọc được vị trí → khung "Chưa bật định vị" ngay dưới nút (chủ nhà 11/12/2026); `lan` = số lần đã bấm lại. */
+  const [loiViTri, setLoiViTri] = useState<{ loi: LoiDinhVi; lan: number } | null>(null)
   const [dangLuu, setDangLuu] = useState(false)
   /** Khoá chống bấm 2 lần — state chưa kịp vẽ lại thì cú bấm thứ hai vẫn lọt qua `disabled`. */
   const khoa = useRef(false)
@@ -193,16 +196,18 @@ export function TaoKhachDienThoai({
 
   /* Vị trí điểm bán lúc tạo — chủ nhà 23/11/2026 (lệch toạ độ): đọc bằng `docViTriTotNhat` (lấy lần sai số nhỏ nhất), sai
      số quá `MAX_PIN_ACCURACY_M` thì KHÔNG nhận (cùng luật khối Ảnh điểm bán — `canRepinStore`): bản cũ nhận mọi lần đọc,
-     kể cả định vị theo mạng lệch vài km. */
-  const dinhVi = async () => {
+     kể cả định vị theo mạng lệch vài km. Không đọc được vị trí → khung "Chưa bật định vị" dưới nút. */
+  const dinhVi = async (lan = 0) => {
     setDangDinhVi(true)
     try {
       const fix = await docViTriTotNhat(typeof navigator !== "undefined" ? navigator.geolocation : null)
+      setLoiViTri(null)
       const r = canRepinStore({ lat: null, lng: null }, fix)
       if (r.ok) setGps(fix)
       else toast({ title: "Chưa lấy được vị trí điểm bán", description: r.reason, variant: "destructive" })
     } catch (e) {
-      toast({ title: "Không lấy được vị trí", description: errorMessage(e), variant: "destructive" })
+      if (laLoiDinhVi(e)) setLoiViTri({ loi: { code: e.code, message: errorMessage(e) }, lan })
+      else toast({ title: "Không lấy được vị trí", description: errorMessage(e), variant: "destructive" })
     } finally {
       setDangDinhVi(false)
     }
@@ -300,7 +305,7 @@ export function TaoKhachDienThoai({
               type="button"
               onClick={() => {
                 if (onThemKhachKhac) return onThemKhachKhac()
-                setF({ ...RONG }); setVat(false); setMoBan(false); setDaThu(false); setGps(null); setXong(null)
+                setF({ ...RONG }); setVat(false); setMoBan(false); setDaThu(false); setGps(null); setLoiViTri(null); setXong(null)
               }}
               className="h-12 rounded-[14px] border border-outline-variant/60 bg-card text-sm font-semibold"
             >
@@ -373,8 +378,9 @@ export function TaoKhachDienThoai({
           <O nhan="Địa chỉ" batBuoc loi={loi.address}>
             <button
               type="button"
-              onClick={dinhVi}
+              onClick={() => dinhVi()}
               disabled={dangDinhVi}
+              data-testid="tk-dinh-vi"
               className="flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-primary/5 text-sm font-semibold text-primary"
             >
               <MapPin className="h-[18px] w-[18px]" />
@@ -384,6 +390,15 @@ export function TaoKhachDienThoai({
                   ? `Đã lấy vị trí${cauSaiSo(gps.accuracy) ? ` (${cauSaiSo(gps.accuracy)})` : ""} · bấm để lấy lại`
                   : "Lấy vị trí hiện tại"}
             </button>
+            {loiViTri && (
+              <ChuaBatDinhVi
+                loi={loiViTri.loi}
+                onThuLai={() => dinhVi(loiViTri.lan + 1)}
+                dangThu={dangDinhVi}
+                daThuLai={loiViTri.lan > 0}
+                hauQua="Khách vẫn lưu được, chỉ là chưa có vị trí điểm bán."
+              />
+            )}
             <input data-testid="tk-street" value={f.address} onChange={(e) => set("address", e.target.value)} placeholder="Số nhà, tên đường" className={oNhap(loi.address)} />
             <SearchSelect
               id="tk-ward"

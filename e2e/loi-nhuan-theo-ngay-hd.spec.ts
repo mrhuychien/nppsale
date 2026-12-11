@@ -153,6 +153,10 @@ for (const [duong, tat] of [["hàm một lượt", []], ["đọc từng bảng (
     await expect(bao).toContainText("LN-KEO · Kẹo lợi nhuận · bán 5 gói")
     await expect(bao.locator("li", { hasText: "Kẹo lợi nhuận" })).toContainText("100.000")
     await expect(bao).not.toContainText("Bánh lợi nhuận")
+    // Khung VÀNG thật: token `warning-container` / `on-warning-container` (chủ nhà 11/12/2026) — trước đó chưa khai, Tailwind
+    // không sinh CSS, khung chỉ có viền mờ trên nền trong suốt.
+    await expect(bao).toHaveCSS("background-color", "rgb(255, 251, 235)")
+    await expect(bao).toHaveCSS("color", "rgb(120, 53, 15)")
 
     const cau = (await nhatKy()).slice(truoc)
     // Cả hai đường: đọc bảng giá nhập, KHÔNG đọc phiếu kho.

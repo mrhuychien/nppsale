@@ -901,6 +901,14 @@ thông báo rõ và có nút ấn để nhảy sang phần bật định vị đ
   e2e sẽ do tao chỉ định"*). Không tự chạy đủ bộ, kể cả trước khi push lên main.
 - Mỗi sửa lỗi có test; thử phá (mutation) để chắc test bắt được lỗi.
 - Không thêm thư viện mới.
+- **Lớp màu Tailwind phải có token** (chủ nhà 11/12/2026, việc *"Định nghĩa màu warning-container cho Tailwind"*): 19 khung cảnh
+  báo (chạm trần dòng, đọc hỏng một phần, "N mã hàng chưa có giá nhập"…) viết `bg-warning-container text-on-warning-container`
+  mà token chưa khai — Tailwind lặng lẽ không sinh CSS, khung chỉ còn viền mờ trên nền trắng, build vẫn xanh. Nay khai trong
+  `tailwind.config.ts` (`#fffbeb` / `#78350f` — cùng tông khung vàng `bg-amber-50 … text-amber-900` đang dùng). Lớp chỉ có
+  CSS khi token có trong cấu hình (hoặc `@layer utilities` của `globals.css` — `bg-success-light`, `bg-gradient-primary`) VÀ tệp
+  nằm trong `content` của Tailwind (src/app, src/components, src/pages — **không có src/lib**). `tests/lop-mau-tailwind.test.ts`
+  chạy chính Tailwind của dự án trên globals.css rồi soát mọi lớp màu trong `src/` đều ra CSS (bỏ qua `border-l-error-container0`
+  ở màn xuất kho cũ đã chặn). e2e `loi-nhuan-theo-ngay-hd.spec.ts` soát màu nền thật của khung `ln-thieu-gia-von`.
 - Máy có Chromium khác bản mà `@playwright/test` của repo cần (lỗi "Executable doesn't exist … chromium_headless_shell-NNNN"; máy
   cloud để sẵn ở `/opt/pw-browsers/chromium`): chạy qua một config bọc NGOÀI repo. Config ấy nhập `playwright.config.ts` rồi đặt
   `use.launchOptions.executablePath`, `testDir` tuyệt đối và `webServer.cwd` về gốc repo. Đừng sửa config của repo, đừng cài lại

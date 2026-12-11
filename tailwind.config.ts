@@ -106,6 +106,12 @@ const config: Config = {
         "on-error": "#ffffff",
         "error-container": "#ffdad6",
         "on-error-container": "#93000a",
+        // Khung cảnh báo — chủ nhà 11/12/2026 (việc "Định nghĩa màu warning-container cho Tailwind"): 19 màn viết
+        // `bg-warning-container text-on-warning-container` mà hai token chưa khai → Tailwind không sinh CSS, khung chỉ còn
+        // viền mờ trên nền trắng. Cùng tông khung vàng đang dùng khắp app (`bg-amber-50 … text-amber-900`).
+        // Lớp màu chưa khai = không có CSS mà build vẫn xanh: tests/lop-mau-tailwind.test.ts soát mọi lớp màu trong src/.
+        "warning-container": "#fffbeb",
+        "on-warning-container": "#78350f",
         "surface-variant": "#e0e3e6",
         "on-background": "#181c1e",
       },

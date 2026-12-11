@@ -47,9 +47,17 @@ two highlight cases. Default to the semantic set:
 - `bg-destructive` / `text-destructive` — delete, danger, overdue debt
 - `text-muted-foreground` — tertiary/helper text
 - Badge variants: `default | secondary | success | warning | danger`
+- Warning banner (list capped, partial load failure, missing data):
+  `rounded-xl border border-warning/40 bg-warning-container px-4 py-3 text-sm text-on-warning-container`
+  (`#fffbeb` / `#78350f`, same tone as `bg-amber-50 … text-amber-900`). Error box: `bg-error-container text-on-error-container`.
 
 Locked / picked rows use **amber** (`text-amber-600`, `border-amber-300`)
 — never red. Red = hard error.
+
+**A color class whose token isn't declared renders NOTHING — no build error, no warning** (19 warning banners had no
+background until 11/12/2026). New token → declare it in `tailwind.config.ts` (or `@layer utilities` in `globals.css`);
+classes only count where Tailwind scans (`content`: src/app, src/components, src/pages — NOT src/lib). Guard:
+`tests/lop-mau-tailwind.test.ts` compiles the real config and fails on any color class in `src/` that produces no CSS.
 
 ## 2. Layout grammar
 

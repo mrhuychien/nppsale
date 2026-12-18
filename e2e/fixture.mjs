@@ -733,6 +733,30 @@ export const rpc = {
     }
     return Array.from(nhom.values()).filter((d) => d.so_thieu > 0 || d.so_cho_duyet > 0)
   },
+  /* Mig 267 — điểm bán ĐÃ DUYỆT ảnh + vị trí: duyệt mới trước, cùng lúc theo tên + mã (sort ổn định giữ thứ tự của
+     khachThieuAnh); đúng bộ cột của hàm thật — không có `da_duyet`, có lúc duyệt + tên người duyệt (người đã xoá → null). */
+  khach_da_duyet_anh: ({ p_offset, p_limit, p_nv }, { db, user }) => {
+    const goc = new Map((db.customers || []).map((c) => [c.id, c]))
+    const ds = locTheoNv(db, khachThieuAnh(db, user), p_nv)
+      .filter((c) => c.da_duyet)
+      .map((c) => ({
+        id: c.id, store_name: c.store_name, address: c.address, phone: c.phone, gps_lat: c.gps_lat, gps_lng: c.gps_lng,
+        photo_count: c.photo_count, so_yeu_cau: c.so_yeu_cau,
+        duyet_luc: goc.get(c.id).photo_approved_at, nguoi_duyet: tenNguoi(db, goc.get(c.id).photo_approved_by),
+      }))
+      .sort((a, b) => Date.parse(b.duyet_luc) - Date.parse(a.duyet_luc))
+    return trangKhach(ds, p_offset, p_limit)
+  },
+  /* Mig 267 — số điểm bán đã duyệt theo NV chính (nv_id null = chưa phân công), cùng luật lọc hàm trên. */
+  khach_da_duyet_theo_nv: (_p, { db, user }) => {
+    const nhom = new Map()
+    for (const c of khachThieuAnh(db, user)) {
+      if (!c.da_duyet) continue
+      const nvs = nvChinhCua(db, c.id)
+      for (const nv of nvs.length ? nvs : [null]) nhom.set(nv, (nhom.get(nv) ?? 0) + 1)
+    }
+    return Array.from(nhom, ([nv_id, so_da_duyet]) => ({ nv_id, so_da_duyet }))
+  },
   bao_cao_so_ban: baoCaoSoBan,
   /* Mig 257: tồn kho bán theo mặt hàng — như `docLoBan` + `stockMapFrom` (chỉ lô KHO BÁN còn hàng). */
   ton_ban_theo_hang: (_p, { db }) => {

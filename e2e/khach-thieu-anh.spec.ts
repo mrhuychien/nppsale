@@ -133,6 +133,7 @@ test("sổ chưa chạy mig 253 (RPC báo PGRST202) → lùi về cách cũ: mà
   expect(ds.filter(laBangAnhCu).length, "lùi về đọc cả bảng ảnh").toBeGreaterThan(0)
   await expect(tab(page, "Còn thiếu").locator("span")).toHaveText(String(dem.all))
   await expect(tab(page, "Chờ duyệt"), "người duyệt vẫn có tab Chờ duyệt ở đường cũ").toBeVisible()
+  await expect(tab(page, "Đã duyệt"), "đường cũ không có tab Đã duyệt (cần mig 267)").toHaveCount(0)
 
   const t2 = (await nhatKy()).length
   await tab(page, "Chưa có vị trí").click()
@@ -141,7 +142,7 @@ test("sổ chưa chạy mig 253 (RPC báo PGRST202) → lùi về cách cũ: mà
   await expect(page.getByRole("button", { name: /Tải thêm/ })).toHaveCount(0)
 })
 
-test("NVBH: RPC chạy dưới RLS — chỉ khách mình phụ trách, tổng theo đó; không có tab Chờ duyệt", async ({ page }) => {
+test("NVBH: RPC chạy dưới RLS — chỉ khách mình phụ trách, tổng theo đó; có cả Chờ duyệt + Đã duyệt (chủ nhà 18/12/2026)", async ({ page }) => {
   await api("customer_assignments", "POST", [{ id: "pc-thieu-anh", org_id: ORG, customer_id: KHACH, user_id: OWNER, role: "primary", status: "active" }])
   await dangNhap(page)
   await doiVai("sales")
@@ -150,10 +151,12 @@ test("NVBH: RPC chạy dưới RLS — chỉ khách mình phụ trách, tổng t
   await expect(nutChup(page)).toHaveCount(1)
   await expect(nutChup(page)).toHaveAttribute("href", `/customers/${KHACH}#anh-diem-ban`)
   await expect(tab(page, "Còn thiếu").locator("span")).toHaveText("1")
-  await expect(tab(page, "Chờ duyệt")).toHaveCount(0)
+  // Trước 18/12/2026 NVBH không có tab Chờ duyệt ("thêm phần chờ duyệt và đã duyệt").
+  await expect(tab(page, "Chờ duyệt")).toBeVisible()
+  await expect(tab(page, "Đã duyệt")).toBeVisible()
   await page.waitForLoadState("networkidle")
   const ds = await sau(t)
   expect(ds.filter(laRpcThieu).length).toBeGreaterThan(0)
-  expect(ds.filter(laRpcDuyet).length, "NVBH không hỏi Chờ duyệt").toBe(0)
+  expect(thanBody(ds.filter(laRpcDuyet)), "NVBH nay cũng hỏi tổng Chờ duyệt (1 dòng)").toContainEqual({ p_offset: 0, p_limit: 1 })
   expect(ds.filter(laSoKhachCu).length).toBe(0)
 })

@@ -12,33 +12,53 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SegmentedScroller } from "@/components/ui/segmented-scroller"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Camera, MapPin, Navigation, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react"
+import { Camera, MapPin, Navigation, CheckCircle2, AlertTriangle, ShieldCheck, Eye } from "lucide-react"
 import { MAX_PHOTOS, linkAnhDiemBan } from "@/lib/customers/photos"
 import { truncationWarning } from "@/lib/supabase/aggregate"
 import { errorMessage } from "@/lib/errors"
+import { formatDate } from "@/lib/utils"
 import { canDuyet, demAnhTheoKhach, docDuyetAnh, docKhachDangBan } from "./doc-anh"
 import { canApprovePhotos, chuaCoDuyetAnh } from "@/lib/customers/photo-approval"
 import {
-  TAB_THIEU, TRANG_THIEU_ANH, chuaCoRpc, docDemTheoNv, docTrangChoDuyet, docTrangThieuAnh, ghepTrang,
-  type DongChoDuyet, type DongThieuAnh, type LocNv, type TabThieu,
+  TAB_THIEU, TRANG_THIEU_ANH, chuaCoRpc, docDemTheoNv, docTrangChoDuyet, docTrangDaDuyet, docTrangThieuAnh, ghepTrang,
+  type DongChoDuyet, type DongDaDuyet, type DongThieuAnh, type LocNv,
 } from "./rpc-thieu-anh"
 import {
-  duongDanVoiNv, luaChonNhanVien, nvTuDuongDan, type DemNv, type NguoiNv,
+  duongDanVoiNv, luaChonNhanVien, nvTuDuongDan, type DemNv, type NguoiNv, type TabDiemBan,
 } from "@/lib/customers/diem-ban-theo-nv"
 
 type Row = DongThieuAnh
 
-type Tab = TabThieu | "approval"
+type Tab = TabDiemBan
 
 const TAB_LABEL: Record<Tab, string> = {
   all: "Còn thiếu",
   no_photo: "Chưa có ảnh",
   no_gps: "Chưa có vị trí",
   approval: "Chờ duyệt",
+  approved: "Đã duyệt",
 }
 
-/** Trạng thái duyệt ảnh (mig 244); null = máy chủ chưa có bước duyệt / người xem không có quyền duyệt. */
+/** Một dòng nói tab duyệt chứa gì — NVBH cũng xem hai tab này (chủ nhà 18/12/2026). */
+const GHI_CHU_TAB: Partial<Record<Tab, string>> = {
+  approval: "Chưa duyệt ảnh + vị trí, hoặc có yêu cầu đổi đang chờ duyệt.",
+  approved: "Mới duyệt trước. Thay ảnh, dời vị trí điểm bán đã duyệt phải chờ duyệt lại.",
+}
+
+/** Trạng thái duyệt ảnh (mig 244); null = máy chủ chưa có bước duyệt. */
 type Duyet = { approved: Set<string>; pending: Map<string, number> }
+
+/** Nút mở khối ảnh điểm bán: người duyệt "Mở để duyệt"; người khác (NVBH…) chỉ xem — duyệt là việc của người có quyền duyệt. */
+function NutMoDiemBan({ id, duyet }: { id: string; duyet: boolean }) {
+  return (
+    <Button asChild variant={duyet ? "default" : "outline"} className="h-11 shrink-0 text-[12px]">
+      <Link href={linkAnhDiemBan(id)}>
+        {duyet ? <ShieldCheck className="mr-1 h-3.5 w-3.5" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
+        {duyet ? "Mở để duyệt" : "Xem điểm bán"}
+      </Link>
+    </Button>
+  )
+}
 
 /**
  * Danh sách điểm bán còn thiếu ảnh hoặc vị trí.
@@ -51,6 +71,10 @@ type Duyet = { approved: Set<string>; pending: Map<string, number> }
  * Người khác (chủ / quản lý…) có ô "Nhân viên phụ trách" — chủ nhà 27/11/2026: "thêm lọc theo nhân viên bán hàng để xem nhân
  * viên bán hàng nào còn bao nhiêu điểm chưa cập nhật": mỗi NV kèm số điểm theo tab đang xem (máy chủ đếm, mig 264), chọn
  * một người thì danh sách + số trên tab chỉ còn điểm bán của người ấy (NV chính — như bộ lọc Nhân viên của danh sách khách).
+ *
+ * Chờ duyệt + Đã duyệt cho MỌI vai (chủ nhà 18/12/2026: "Trong Bán hàng> Điểm bán cần cập nhật của nhân viên, thêm phần chờ
+ * duyệt và đã duyệt"): trước đó tab Chờ duyệt chỉ người duyệt mới thấy. NVBH xem điểm bán của mình (RLS) với nút "Xem điểm
+ * bán"; người duyệt có "Mở để duyệt". Đã duyệt đọc qua `khach_da_duyet_anh` (mig 267) — sổ chưa chạy thì chỉ ẩn tab ấy.
  *
  * ⚠ HAI ĐƯỒNG ĐỌC (chủ nhà 23/10/2026 "tốc độ load trang chậm lắm"): sổ có RPC mig 253 thì máy chủ lọc + đếm + phân
  *   trang, máy chỉ nhận trang đang xem; sổ chưa có thì lùi về cách cũ (kéo cả sổ khách + cả bảng ảnh về lọc trên máy).
@@ -75,6 +99,13 @@ export default function MissingPhotosPage() {
   /** Tổng số dòng khớp từng tab (đường RPC) — số trên tab + nút Tải thêm. */
   const [tong, setTong] = useState<Partial<Record<Tab, number>>>({})
   const [choDuyetRpc, setChoDuyetRpc] = useState<DongChoDuyet[]>([])
+  const [daDuyetRpc, setDaDuyetRpc] = useState<DongDaDuyet[]>([])
+  /**
+   * Tab Đã duyệt (mig 267): `false` = sổ chưa có hàm → ẩn tab, thôi hỏi. Ref cho `taiRpc` đọc mà không phải tạo lại hàm (tạo
+   * lại `taiRpc` là `load` đổi → tải lại cả màn); state cho lúc vẽ.
+   */
+  const daDuyetCo = useRef<boolean | null>(null)
+  const [coDaDuyet, setCoDaDuyet] = useState(false)
   const [dangThem, setDangThem] = useState(false)
 
   /* ---------------- Lọc theo nhân viên (mig 264) — không cho NVBH (RLS: chỉ thấy khách mình) ---------------- */
@@ -147,50 +178,63 @@ export default function MissingPhotosPage() {
     const all = customers.map((c) => ({ ...c, photoCount: counts.get(c.id) ?? 0 }))
     setAllRows(all)
     setRows(all.filter((c) => c.photoCount === 0 || c.gps_lat == null || c.gps_lng == null))
-    // Chờ duyệt (mig 244) — chỉ người duyệt. Máy chủ chưa chạy migration thì ẩn tab, không làm hỏng cả màn.
-    if (canApprove) {
-      try {
-        const d = await docDuyetAnh(supabase, null)
-        setDuyet({ approved: d.approved, pending: d.pending })
-        if (d.truncated) setTruncated(true)
-      } catch (err) {
-        setDuyet(null)
-        if (!chuaCoDuyetAnh(err)) setError(errorMessage(err))
-      }
+    // Chờ duyệt (mig 244) — mọi vai (chủ nhà 18/12/2026; NVBH: RLS chỉ còn khách mình). Máy chủ chưa chạy migration thì ẩn
+    // tab, không làm hỏng cả màn. Đường này không có tab Đã duyệt (cần mig 267 — sổ đã có 267 thì có cả 253).
+    try {
+      const d = await docDuyetAnh(supabase, null)
+      setDuyet({ approved: d.approved, pending: d.pending })
+      if (d.truncated) setTruncated(true)
+    } catch (err) {
+      setDuyet(null)
+      if (!chuaCoDuyetAnh(err)) setError(errorMessage(err))
     }
-  }, [canApprove]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Một trang Đã duyệt (mig 267). Sổ chưa chạy 267 → `null` + ẩn tab. Bắt NGAY ở đây: lỗi "chưa có hàm" rơi ra ngoài là `load`
+   * tưởng sổ thiếu mig 253, lùi cả màn về cách cũ.
+   */
+  const docDaDuyet = useCallback(async (offset: number, limit: number, nvLoc: LocNv) => {
+    if (daDuyetCo.current === false) return null
+    try {
+      const kq = await docTrangDaDuyet(supabase, offset, limit, nvLoc)
+      daDuyetCo.current = true
+      return kq
+    } catch (err) {
+      if (!chuaCoRpc(err)) throw err
+      daDuyetCo.current = false
+      return null
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------------- Đường RPC: trang đầu của tab đang xem + tổng của các tab còn lại (1 dòng mỗi câu) ---------------- */
   const taiRpc = useCallback(async (t: Tab, nvLoc: LocNv, conHieuLuc: () => boolean) => {
-    if (t === "approval") {
-      const [kq, ...dem] = await Promise.all([
-        docTrangChoDuyet(supabase, 0, TRANG_THIEU_ANH, nvLoc),
-        ...TAB_THIEU.map((k) => docTrangThieuAnh(supabase, k, 0, 1, nvLoc)),
-      ])
-      if (!conHieuLuc()) return
-      setChoDuyetRpc(kq.rows)
-      setDuyet({ approved: new Set(kq.rows.filter((r) => r.daDuyet).map((r) => r.id)), pending: new Map(kq.rows.map((r) => [r.id, r.soYeuCau])) })
-      setTong({ approval: kq.tong ?? 0, all: dem[0].tong ?? 0, no_photo: dem[1].tong ?? 0, no_gps: dem[2].tong ?? 0 })
-      return
-    }
-    const khac = TAB_THIEU.filter((k) => k !== t)
-    const [kq, ...conLai] = await Promise.all([
-      docTrangThieuAnh(supabase, t, 0, TRANG_THIEU_ANH, nvLoc),
-      ...khac.map((k) => docTrangThieuAnh(supabase, k, 0, 1, nvLoc)),
-      canApprove ? docTrangChoDuyet(supabase, 0, 1, nvLoc) : Promise.resolve(null),
+    const coTrang = (k: Tab) => (k === t ? TRANG_THIEU_ANH : 1)
+    const [thieu, cd, dd] = await Promise.all([
+      Promise.all(TAB_THIEU.map((k) => docTrangThieuAnh(supabase, k, 0, coTrang(k), nvLoc))),
+      docTrangChoDuyet(supabase, 0, coTrang("approval"), nvLoc),
+      docDaDuyet(0, coTrang("approved"), nvLoc),
     ])
     if (!conHieuLuc()) return
-    setRows(kq.rows)
-    const tongMoi: Partial<Record<Tab, number>> = { [t]: kq.tong ?? 0 }
-    khac.forEach((k, i) => { tongMoi[k] = conLai[i]?.tong ?? 0 })
-    const cd = conLai[khac.length]
-    if (canApprove && cd) {
-      tongMoi.approval = cd.tong ?? 0
+    const i = TAB_THIEU.findIndex((k) => k === t)
+    if (i >= 0) setRows(thieu[i].rows)
+    if (t === "approval") {
+      setChoDuyetRpc(cd.rows)
+      setDuyet({ approved: new Set(cd.rows.filter((r) => r.daDuyet).map((r) => r.id)), pending: new Map(cd.rows.map((r) => [r.id, r.soYeuCau])) })
+    } else {
       /* Tab Chờ duyệt hiện ra; danh sách của nó đọc khi bấm vào. */
       setDuyet((cu) => cu ?? { approved: new Set(), pending: new Map() })
     }
+    if (t === "approved") {
+      if (dd) setDaDuyetRpc(dd.rows)
+      else setTab("all") // tab vừa ẩn (sổ không còn hàm) — đừng đứng trên tab không có trên thanh
+    }
+    setCoDaDuyet(dd !== null)
+    const tongMoi: Partial<Record<Tab, number>> = { approval: cd.tong ?? 0 }
+    TAB_THIEU.forEach((k, j) => { tongMoi[k] = thieu[j].tong ?? 0 })
+    if (dd) tongMoi.approved = dd.tong ?? 0
     setTong(tongMoi)
-  }, [canApprove]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [docDaDuyet]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Lượt tải mới nhất — đổi tab / người lọc giữa chừng thì kết quả lượt cũ bỏ đi, không đè lên lượt mới. */
   const luotTai = useRef(0)
@@ -227,14 +271,18 @@ export default function MissingPhotosPage() {
   const shown: Row[] =
     tab === "approval"
       ? choDuyet
-      : rpc
-        ? rows
-        : rows.filter((r) => {
-            if (tab === "no_photo") return r.photoCount === 0
-            if (tab === "no_gps") return r.gps_lat == null || r.gps_lng == null
-            return true
-          })
-  const tabs: Tab[] = duyet ? ["all", "no_photo", "no_gps", "approval"] : ["all", "no_photo", "no_gps"]
+      : tab === "approved"
+        ? daDuyetRpc
+        : rpc
+          ? rows
+          : rows.filter((r) => {
+              if (tab === "no_photo") return r.photoCount === 0
+              if (tab === "no_gps") return r.gps_lat == null || r.gps_lng == null
+              return true
+            })
+  const tabs: Tab[] = ["all", "no_photo", "no_gps"]
+  if (duyet) tabs.push("approval")
+  if (rpc === true && coDaDuyet) tabs.push("approved")
   const demTab = (t: Tab): number | undefined =>
     rpc
       ? tong[t]
@@ -255,6 +303,10 @@ export default function MissingPhotosPage() {
           pending: new Map([...Array.from(cu?.pending ?? []), ...kq.rows.map((r) => [r.id, r.soYeuCau] as const)]),
         }))
         if (kq.tong != null) setTong((cu) => ({ ...cu, approval: kq.tong ?? 0 }))
+      } else if (tab === "approved") {
+        const kq = await docTrangDaDuyet(supabase, daDuyetRpc.length, TRANG_THIEU_ANH, nvDangLoc)
+        setDaDuyetRpc((cu) => ghepTrang(cu, kq.rows))
+        if (kq.tong != null) setTong((cu) => ({ ...cu, approved: kq.tong ?? 0 }))
       } else {
         const kq = await docTrangThieuAnh(supabase, tab, rows.length, TRANG_THIEU_ANH, nvDangLoc)
         setRows((cu) => ghepTrang(cu, kq.rows))
@@ -264,7 +316,7 @@ export default function MissingPhotosPage() {
       setError(errorMessage(err))
     }
     setDangThem(false)
-  }, [tab, rows.length, choDuyetRpc.length, nvDangLoc]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, rows.length, choDuyetRpc.length, daDuyetRpc.length, nvDangLoc]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Lựa chọn của ô Nhân viên — số theo tab đang xem, nhiều trước. */
   const luaChonNv = useMemo(() => (demNv ? luaChonNhanVien(demNv, nguoiNv, tab) : []), [demNv, nguoiNv, tab])
@@ -310,6 +362,9 @@ export default function MissingPhotosPage() {
         onChange={(t) => t && setTab(t as Tab)}
         ariaLabel="Lọc điểm bán còn thiếu"
       />
+      {GHI_CHU_TAB[tab] && (
+        <p className="text-xs text-on-surface-variant" data-testid="ghi-chu-tab-duyet">{GHI_CHU_TAB[tab]}</p>
+      )}
 
       {error && (
         <p className="flex items-start gap-1.5 text-sm font-semibold text-error">
@@ -327,15 +382,25 @@ export default function MissingPhotosPage() {
         <Skeleton className="h-64" />
       ) : shown.length === 0 ? (
         <EmptyState
-          icon={<CheckCircle2 className="h-8 w-8 text-tertiary" />}
+          icon={
+            tab === "approved"
+              ? <ShieldCheck className="h-8 w-8 text-on-surface-variant" />
+              : <CheckCircle2 className="h-8 w-8 text-tertiary" />
+          }
           title={
-            (tab === "approval" ? "Không có điểm bán nào chờ duyệt" : "Không còn điểm bán nào thiếu") +
+            (tab === "approval"
+              ? "Không có điểm bán nào chờ duyệt"
+              : tab === "approved"
+                ? "Chưa có điểm bán nào được duyệt"
+                : "Không còn điểm bán nào thiếu") +
             (tenNvDangLoc ? ` — ${tenNvDangLoc}` : "")
           }
           description={
             tab === "approval"
               ? "Ảnh + vị trí của mọi điểm bán đã được duyệt, không có yêu cầu đổi nào đang chờ."
-              : "Mọi điểm bán đang hoạt động đều đã có ảnh và vị trí."
+              : tab === "approved"
+                ? "Điểm bán được duyệt ảnh + vị trí sẽ hiện ở đây."
+                : "Mọi điểm bán đang hoạt động đều đã có ảnh và vị trí."
           }
         />
       ) : tab === "approval" && duyet ? (
@@ -353,14 +418,40 @@ export default function MissingPhotosPage() {
                     <Badge variant="secondary">{r.photoCount}/{MAX_PHOTOS} ảnh</Badge>
                   </div>
                 </div>
-                <Button asChild className="h-11 shrink-0 text-[12px]">
-                  <Link href={linkAnhDiemBan(r.id)}>
-                    <ShieldCheck className="mr-1 h-3.5 w-3.5" /> Mở để duyệt
-                  </Link>
-                </Button>
+                <NutMoDiemBan id={r.id} duyet={canApprove} />
               </div>
             )
           })}
+        </div>
+      ) : tab === "approved" ? (
+        <div className="space-y-2" data-testid="ds-da-duyet-anh">
+          {daDuyetRpc.map((r) => (
+            <div key={r.id} className="flex items-center justify-between gap-2 rounded-xl border border-outline-variant p-3">
+              <div className="min-w-0">
+                <p className="truncate text-[15px] font-bold">{r.store_name}</p>
+                <p className="truncate text-xs text-on-surface-variant">{r.address || "Chưa có địa chỉ"}</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  <Badge variant="success">
+                    <ShieldCheck className="mr-1 h-3 w-3" /> Đã duyệt
+                  </Badge>
+                  {r.photoCount === 0 ? (
+                    <Badge variant="warning">Chưa có ảnh</Badge>
+                  ) : (
+                    <Badge variant="secondary">{r.photoCount}/{MAX_PHOTOS} ảnh</Badge>
+                  )}
+                  {(r.gps_lat == null || r.gps_lng == null) && <Badge variant="warning">Chưa có vị trí</Badge>}
+                  {r.soYeuCau > 0 && <Badge variant="warning">{r.soYeuCau} yêu cầu đổi chờ duyệt</Badge>}
+                </div>
+                {r.duyetLuc && (
+                  <p className="mt-1 text-xs text-on-surface-variant" data-testid="duyet-luc">
+                    Duyệt {formatDate(r.duyetLuc)}{r.nguoiDuyet ? ` · ${r.nguoiDuyet}` : ""}
+                  </p>
+                )}
+              </div>
+              {/* Điểm đã duyệt mà đang có yêu cầu đổi thì người duyệt vẫn còn việc ở đó. */}
+              <NutMoDiemBan id={r.id} duyet={canApprove && r.soYeuCau > 0} />
+            </div>
+          ))}
         </div>
       ) : (
         <div className="space-y-2">

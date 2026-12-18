@@ -120,14 +120,14 @@ describe("page.tsx — đường RPC trước, lùi về cách cũ CHỈ khi s�
     )
   })
 
-  it("trang đầu của tab đang xem 50 dòng; tab khác chỉ hỏi tổng (p_limit 1); người duyệt hỏi thêm Chờ duyệt 1 dòng", () => {
+  it("trang đầu của tab đang xem 50 dòng; MỌI tab khác (cả Chờ duyệt / Đã duyệt, mọi vai) chỉ hỏi tổng (p_limit 1) — cùng một đợt", () => {
     // Mọi câu mang người đang lọc (mig 264 — `nvLoc`; null thì không gửi p_nv, câu y như bản 253).
-    expect(PAGE).toContain("docTrangThieuAnh(supabase, t, 0, TRANG_THIEU_ANH, nvLoc),")
-    expect(PAGE).toContain("...khac.map((k) => docTrangThieuAnh(supabase, k, 0, 1, nvLoc)),")
-    expect(PAGE).toContain("canApprove ? docTrangChoDuyet(supabase, 0, 1, nvLoc) : Promise.resolve(null),")
+    expect(PAGE).toContain("const coTrang = (k: Tab) => (k === t ? TRANG_THIEU_ANH : 1)")
     expect(PAGE).toMatch(
-      /const \[kq, \.\.\.dem\] = await Promise\.all\(\[\s+docTrangChoDuyet\(supabase, 0, TRANG_THIEU_ANH, nvLoc\),\s+\.\.\.TAB_THIEU\.map\(\(k\) => docTrangThieuAnh\(supabase, k, 0, 1, nvLoc\)\),\s+\]\)/
+      /const \[thieu, cd, dd\] = await Promise\.all\(\[\s+Promise\.all\(TAB_THIEU\.map\(\(k\) => docTrangThieuAnh\(supabase, k, 0, coTrang\(k\), nvLoc\)\)\),\s+docTrangChoDuyet\(supabase, 0, coTrang\("approval"\), nvLoc\),\s+docDaDuyet\(0, coTrang\("approved"\), nvLoc\),\s+\]\)/
     )
+    // Chủ nhà 18/12/2026: Chờ duyệt không còn chỉ cho người duyệt.
+    expect(PAGE).not.toContain("canApprove ? docTrangChoDuyet(")
     expect(PAGE).toContain("useEffect(() => { load(tab, nvDangLoc) }, [load, tab, nvDangLoc])")
     expect(PAGE).toMatch(/const demTab = \(t: Tab\): number \| undefined =>\s+rpc\s+\? tong\[t\]/)
   })
@@ -136,7 +136,8 @@ describe("page.tsx — đường RPC trước, lùi về cách cũ CHỈ khi s�
     expect(PAGE).toContain("const conThem = rpc === true && (tong[tab] ?? 0) > shown.length")
     expect(PAGE).toContain("docTrangThieuAnh(supabase, tab, rows.length, TRANG_THIEU_ANH, nvDangLoc)")
     expect(PAGE).toContain("docTrangChoDuyet(supabase, choDuyetRpc.length, TRANG_THIEU_ANH, nvDangLoc)")
-    expect(dem(PAGE, "ghepTrang(cu, kq.rows)")).toBe(2)
+    expect(PAGE).toContain("docTrangDaDuyet(supabase, daDuyetRpc.length, TRANG_THIEU_ANH, nvDangLoc)")
+    expect(dem(PAGE, "ghepTrang(cu, kq.rows)")).toBe(3)
     expect(PAGE).toContain("{!loading && conThem && (")
     expect(PAGE).toContain("Tải thêm ${Math.min(50, (tong[tab] ?? 0) - shown.length)} điểm bán")
   })

@@ -1163,4 +1163,27 @@ SELECT 105, 'Mig 266 (Giá vốn = giá nhập — Lãi lỗ cùng luật mọi 
                          AND NOT COALESCE(l.is_exchange, false)) b
                WHERE public._gia_nhap_don_vi(b.product_id, b.unit_name, b.conversion_factor) = 0$q$, false, true, '')))[1]::text
   END
+UNION ALL
+-- 106. Mig 267 — Điểm bán cần cập nhật: tab Đã duyệt (chủ nhà 18/12/2026: "Trong Bán hàng> Điểm bán cần cập nhật của nhân viên,
+--      thêm phần chờ duyệt và đã duyệt"). Chờ duyệt KHÔNG cần migration (hàm mig 253 / 264 — màn nay hỏi cho cả NVBH). Chưa chạy
+--      267 thì màn chỉ ẩn tab Đã duyệt, không sai số. Hai hàm phải SECURITY INVOKER (RLS tự lọc — NVBH chỉ thấy khách mình); hai
+--      bản cùng tên là PGRST203. Đếm điểm bán đã duyệt qua query_to_xml: sổ chưa có cột (mig 244) thì không nổ cả tệp khám.
+SELECT 106, 'Mig 267 (Điểm bán cần cập nhật: tab Đã duyệt)',
+  CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'khach_da_duyet_anh') > 1
+         OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'khach_da_duyet_theo_nv') > 1
+       THEN 'LỆCH — còn hai bản hàm cùng tên (tab Đã duyệt báo lỗi PGRST203) — báo lại ngay'
+       WHEN NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'khach_da_duyet_anh')
+         OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'khach_da_duyet_theo_nv')
+       THEN 'CHƯA — chạy migration 267 (màn Điểm bán cần cập nhật chưa có tab Đã duyệt)'
+       WHEN (SELECT bool_or(prosecdef) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+              AND proname IN ('khach_da_duyet_anh', 'khach_da_duyet_theo_nv'))
+       THEN 'LỆCH — hàm Đã duyệt thành SECURITY DEFINER (bỏ qua RLS — NVBH thấy khách của người khác) — báo lại ngay'
+       ELSE 'OK — đã vá' END,
+  coalesce((SELECT string_agg(proname || '(' || pg_get_function_identity_arguments(oid) || ')', '; ' ORDER BY proname)
+              FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+               AND proname IN ('khach_da_duyet_anh', 'khach_da_duyet_theo_nv')), '')
+    || CASE WHEN to_regprocedure('public.khach_da_duyet_theo_nv()') IS NULL THEN ''
+            ELSE ' · điểm bán đã duyệt: '
+              || (xpath('/row/n/text()', query_to_xml($q$SELECT count(*) AS n FROM public.customers
+                     WHERE status = 'active' AND photo_approved_at IS NOT NULL$q$, false, true, '')))[1]::text END
 ) t ORDER BY stt;

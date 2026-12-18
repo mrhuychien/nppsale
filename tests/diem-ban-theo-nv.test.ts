@@ -19,7 +19,8 @@ const MIG = read("supabase/migrations/264_diem_ban_thieu_anh_theo_nv.sql")
 const PAGE = read("src/app/(dashboard)/customers/missing-photos/page.tsx")
 const dem = (s: string, tu: string) => s.split(tu).length - 1
 
-const d = (thieu: number, chuaAnh: number, chuaViTri: number, choDuyet: number): DemNv => ({ thieu, chuaAnh, chuaViTri, choDuyet })
+const d = (thieu: number, chuaAnh: number, chuaViTri: number, choDuyet: number, daDuyet = 0): DemNv =>
+  ({ thieu, chuaAnh, chuaViTri, choDuyet, daDuyet })
 
 describe("bảng đếm theo NV + lựa chọn của ô Nhân viên", () => {
   it("dòng thô của máy chủ → bảng theo mã NV; nv_id NULL = Chưa phân công; số dạng chuỗi đổi thành số", () => {
@@ -31,10 +32,27 @@ describe("bảng đếm theo NV + lựa chọn của ô Nhân viên", () => {
     expect(m.get(CHUA_PHAN_CONG)).toEqual(d(2, 2, 1, 1))
     expect(CHUA_PHAN_CONG).toBe("_none")
   })
-  it("số theo tab đang xem", () => {
-    const x = d(5, 2, 4, 1)
-    expect([soTheoTab(x, "all"), soTheoTab(x, "no_photo"), soTheoTab(x, "no_gps"), soTheoTab(x, "approval")]).toEqual([5, 2, 4, 1])
+  it("số theo tab đang xem (cả Đã duyệt — mig 267)", () => {
+    const x = d(5, 2, 4, 1, 7)
+    expect([soTheoTab(x, "all"), soTheoTab(x, "no_photo"), soTheoTab(x, "no_gps"), soTheoTab(x, "approval"), soTheoTab(x, "approved")])
+      .toEqual([5, 2, 4, 1, 7])
     expect(soTheoTab(undefined, "all")).toBe(0)
+    expect(soTheoTab(undefined, "approved")).toBe(0)
+  })
+  it("ghép số Đã duyệt vào bảng: NV chỉ có điểm đã duyệt vẫn có dòng (số khác 0); dòng không có trong số đã duyệt → 0", () => {
+    const m = bangDemNv(
+      [{ nv_id: "a", so_thieu: 3, so_chua_anh: 1, so_chua_vi_tri: 3, so_cho_duyet: 4 }, { nv_id: "c", so_thieu: 1, so_chua_anh: 1, so_chua_vi_tri: 0, so_cho_duyet: 0 }],
+      [{ nv_id: "a", so_da_duyet: "6" }, { nv_id: "b", so_da_duyet: 2 }, { nv_id: null, so_da_duyet: 1 }],
+    )
+    expect(m.get("a")).toEqual(d(3, 1, 3, 4, 6))
+    expect(m.get("b")).toEqual(d(0, 0, 0, 0, 2))
+    expect(m.get("c")).toEqual(d(1, 1, 0, 0, 0))
+    expect(m.get(CHUA_PHAN_CONG)).toEqual(d(0, 0, 0, 0, 1))
+    // Tab Đã duyệt: số cạnh tên là số đã duyệt, nhiều trước.
+    const nguoi = [{ id: "a", full_name: "An", role: "sales", is_active: true }, { id: "b", full_name: "Bình", role: "sales", is_active: true }]
+    expect(luaChonNhanVien(m, nguoi, "approved").map((o) => o.nhan)).toEqual([
+      "Chưa phân công · 1", "An · 6", "Bình · 2", "Nhân viên không rõ tên · 0",
+    ])
   })
   it("Chưa phân công đứng đầu; rồi NV xếp NHIỀU trước, bằng nhau theo tên; NVBH đang làm đã xong hiện 0; người đã nghỉ còn khách ghi rõ", () => {
     const dem = new Map<string, DemNv>([
@@ -110,15 +128,42 @@ describe("đọc qua RPC mig 264", () => {
       { p_offset: 0, p_limit: 50 },
     ])
   })
-  it("docDemTheoNv: gọi khach_thieu_anh_theo_nv bằng GET (hàm chỉ đọc); sổ chưa có hàm → null (ẩn ô); lỗi khác → ném", async () => {
-    const ok = khachGia(() => ({ data: [{ nv_id: "a", so_thieu: 2, so_chua_anh: 1, so_chua_vi_tri: 2, so_cho_duyet: 0 }], error: null }))
-    const m = await docDemTheoNv(ok.sb)
-    expect(ok.goi).toEqual([{ fn: "khach_thieu_anh_theo_nv", args: {}, opts: { get: true } }])
-    expect(m?.get("a")).toEqual(d(2, 1, 2, 0))
-    const chua = khachGia(() => ({ data: null, error: { code: "PGRST202", message: "Could not find the function public.khach_thieu_anh_theo_nv" } }))
-    expect(await docDemTheoNv(chua.sb)).toBeNull()
+  const THIEU_A = { nv_id: "a", so_thieu: 2, so_chua_anh: 1, so_chua_vi_tri: 2, so_cho_duyet: 0 }
+  const chuaCoHam = (fn: string) => ({ data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } })
+  it("docDemTheoNv: gọi khach_thieu_anh_theo_nv (264) + khach_da_duyet_theo_nv (267) bằng GET (hàm chỉ đọc), CÙNG LÚC", async () => {
+    let dangBay = 0
+    let toiDa = 0
+    const goi: Array<{ fn: string; args: Record<string, unknown>; opts?: { get?: boolean } }> = []
+    const sb = {
+      rpc: async (fn: string, args: Record<string, unknown>, opts?: { get?: boolean }) => {
+        goi.push({ fn, args, opts })
+        toiDa = Math.max(toiDa, ++dangBay)
+        await Promise.resolve()
+        dangBay--
+        return fn === "khach_thieu_anh_theo_nv"
+          ? { data: [THIEU_A], error: null }
+          : { data: [{ nv_id: "a", so_da_duyet: "5" }, { nv_id: "b", so_da_duyet: 3 }], error: null }
+      },
+    }
+    const m = await docDemTheoNv(sb)
+    expect(goi).toEqual([
+      { fn: "khach_thieu_anh_theo_nv", args: {}, opts: { get: true } },
+      { fn: "khach_da_duyet_theo_nv", args: {}, opts: { get: true } },
+    ])
+    expect(toiDa, "hai câu bay cùng lúc, không nối đuôi").toBe(2)
+    expect(m?.get("a")).toEqual(d(2, 1, 2, 0, 5))
+    expect(m?.get("b"), "NV chỉ có điểm đã duyệt").toEqual(d(0, 0, 0, 0, 3))
+  })
+  it("sổ chưa chạy 264 → null (ẩn ô); chưa chạy 267 → vẫn đếm, Đã duyệt 0; lỗi khác (ở hàm nào cũng vậy) → ném", async () => {
+    const chua264 = khachGia((fn) => (fn === "khach_thieu_anh_theo_nv" ? chuaCoHam(fn) : { data: [], error: null }))
+    expect(await docDemTheoNv(chua264.sb)).toBeNull()
+    const chua267 = khachGia((fn) => (fn === "khach_da_duyet_theo_nv" ? chuaCoHam(fn) : { data: [THIEU_A], error: null }))
+    expect((await docDemTheoNv(chua267.sb))?.get("a")).toEqual(d(2, 1, 2, 0, 0))
     const hong = khachGia(() => ({ data: null, error: { code: "42501", message: "permission denied" } }))
     await expect(docDemTheoNv(hong.sb)).rejects.toMatchObject({ code: "42501" })
+    const hong267 = khachGia((fn) => (fn === "khach_da_duyet_theo_nv"
+      ? { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } } : { data: [THIEU_A], error: null }))
+    await expect(docDemTheoNv(hong267.sb)).rejects.toMatchObject({ code: "57014" })
   })
 })
 
@@ -130,11 +175,15 @@ describe("màn Điểm bán cần cập nhật", () => {
     expect(PAGE).toContain("const coLocNv = !laNvbh && rpc === true && demNv !== null")
   })
   it("mọi câu đọc danh sách / số trên tab / Tải thêm mang người đang lọc", () => {
-    expect(dem(PAGE, "nvLoc)")).toBeGreaterThanOrEqual(5)
+    expect(PAGE).toContain("docTrangThieuAnh(supabase, k, 0, coTrang(k), nvLoc)")
+    expect(PAGE).toContain('docTrangChoDuyet(supabase, 0, coTrang("approval"), nvLoc)')
+    expect(PAGE).toContain('docDaDuyet(0, coTrang("approved"), nvLoc)')
+    expect(PAGE).toContain("await docTrangDaDuyet(supabase, offset, limit, nvLoc)")
     expect(PAGE).toContain("docTrangThieuAnh(supabase, tab, rows.length, TRANG_THIEU_ANH, nvDangLoc)")
     expect(PAGE).toContain("docTrangChoDuyet(supabase, choDuyetRpc.length, TRANG_THIEU_ANH, nvDangLoc)")
-    // Lượt tải cũ (đổi người / tab giữa chừng) không đè lượt mới.
-    expect(dem(PAGE, "if (!conHieuLuc()) return")).toBe(3)
+    expect(PAGE).toContain("docTrangDaDuyet(supabase, daDuyetRpc.length, TRANG_THIEU_ANH, nvDangLoc)")
+    // Lượt tải cũ (đổi người / tab giữa chừng) không đè lượt mới: một chốt trong taiRpc (mọi tab một đợt) + một ở chỗ bắt lỗi.
+    expect(dem(PAGE, "if (!conHieuLuc()) return")).toBe(2)
   })
   it("ô Nhân viên: Tất cả + lựa chọn kèm số theo tab đang xem; sổ chưa chạy 264 thì bỏ lọc cũ trên đường dẫn", () => {
     expect(PAGE).toContain('<SelectItem value="all">Tất cả nhân viên</SelectItem>')

@@ -149,11 +149,16 @@ describe("Tab Chờ duyệt (màn Điểm bán cần cập nhật)", () => {
     const duyet = { approved: new Set(["da-duyet", "da-duyet-co-yc"]), pending: new Map([["da-duyet-co-yc", 2]]) }
     expect(canDuyet(ds, duyet).map((x) => x.id)).toEqual(["chua-duyet-co-anh", "chua-duyet-co-vt", "da-duyet-co-yc"])
   })
-  it("chỉ người duyệt thấy tab; máy chủ chưa có bước duyệt thì ẩn tab, không làm hỏng màn", () => {
+  /* Chủ nhà 18/12/2026: "Trong Bán hàng> Điểm bán cần cập nhật của nhân viên, thêm phần chờ duyệt và đã duyệt" — trước chỉ người
+     duyệt thấy tab; nay mọi vai (NVBH: RLS chỉ còn khách mình), người không duyệt có nút "Xem điểm bán". */
+  it("MỌI vai thấy tab (không còn chặn theo quyền duyệt); máy chủ chưa có bước duyệt thì ẩn tab, không làm hỏng màn", () => {
     const s = read("src/app/(dashboard)/customers/missing-photos/page.tsx")
-    expect(s).toContain("if (canApprove) {")
+    expect(s).not.toContain("if (canApprove) {")
+    expect(s).not.toMatch(/canApprove \? docTrangChoDuyet/)
+    expect(s).toContain("const d = await docDuyetAnh(supabase, null)")
     expect(s).toContain("if (!chuaCoDuyetAnh(err)) setError(errorMessage(err))")
-    expect(s).toContain('const tabs: Tab[] = duyet ? ["all", "no_photo", "no_gps", "approval"] : ["all", "no_photo", "no_gps"]')
+    expect(s).toContain('if (duyet) tabs.push("approval")')
+    expect(s).toContain("<NutMoDiemBan id={r.id} duyet={canApprove} />")
   })
 })
 

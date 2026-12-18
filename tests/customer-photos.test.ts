@@ -468,10 +468,13 @@ describe("Loại thông báo mới hiện được", () => {
 /* Chủ nhà 20/10/2026: "Màn điểm bán cần cập nhật, khi bấm vào mở để chụp -> mở ra chi tiết khách hàng ở phần chụp ảnh
    luôn (hiện tại đang phải cuộn chuột xuống mới thấy)". Bấm thật: e2e/mo-de-chup.spec.ts. */
 describe("Mở để chụp → thẳng khối ảnh điểm bán", () => {
-  it("link mang neo khối ảnh; màn Điểm bán cần cập nhật dùng nó cho cả Mở để chụp lẫn Mở để duyệt", () => {
+  it("link mang neo khối ảnh; màn Điểm bán cần cập nhật dùng nó cho Mở để chụp, Mở để duyệt lẫn Xem điểm bán", () => {
     expect(linkAnhDiemBan("kh-1")).toBe(`/customers/kh-1#${NEO_ANH_DIEM_BAN}`)
     const ds = read("src/app/(dashboard)/customers/missing-photos/page.tsx")
-    expect(ds.match(/<Link href=\{linkAnhDiemBan\(r\.id\)\}>/g)).toHaveLength(2)
+    // Mở để chụp (thẻ còn thiếu) + nút chung của hai tab duyệt (chủ nhà 18/12/2026 — Chờ duyệt / Đã duyệt).
+    expect(ds.match(/<Link href=\{linkAnhDiemBan\(r\.id\)\}>/g)).toHaveLength(1)
+    expect(ds.match(/<Link href=\{linkAnhDiemBan\(id\)\}>/g)).toHaveLength(1)
+    expect(ds.match(/<NutMoDiemBan id=\{r\.id\}/g)).toHaveLength(2)
     expect(ds).not.toContain("<Link href={`/customers/${r.id}`}>")
   })
   it("chi tiết khách: khối ảnh gắn neo; tới bằng neo thì cuộn một lần sau khi khối đã vẽ", () => {

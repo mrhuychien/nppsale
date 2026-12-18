@@ -10,8 +10,10 @@ import { CHUA_PHAN_CONG } from "@/lib/customers/loc-nhan-vien"
 
 export { CHUA_PHAN_CONG }
 
-/** Tab của màn: ba kiểu còn thiếu + Chờ duyệt. */
-export type TabDiemBan = "all" | "no_photo" | "no_gps" | "approval"
+/**
+ * Tab của màn: ba kiểu còn thiếu + Chờ duyệt + Đã duyệt (chủ nhà 18/12/2026: "thêm phần chờ duyệt và đã duyệt" — mig 267).
+ */
+export type TabDiemBan = "all" | "no_photo" | "no_gps" | "approval" | "approved"
 
 /** Số điểm bán của một NV theo từng tab. */
 export interface DemNv {
@@ -19,6 +21,8 @@ export interface DemNv {
   chuaAnh: number
   chuaViTri: number
   choDuyet: number
+  /** Đã duyệt ảnh + vị trí (`khach_da_duyet_theo_nv`, mig 267); sổ chưa chạy 267 → 0 (tab Đã duyệt ẩn). */
+  daDuyet: number
 }
 
 /** Người trong sổ `users` — để lấy tên + biết đã nghỉ. */
@@ -40,12 +44,24 @@ export interface LuaChonNv {
 
 export function soTheoTab(d: DemNv | undefined, tab: TabDiemBan): number {
   if (!d) return 0
-  return tab === "no_photo" ? d.chuaAnh : tab === "no_gps" ? d.chuaViTri : tab === "approval" ? d.choDuyet : d.thieu
+  switch (tab) {
+    case "no_photo": return d.chuaAnh
+    case "no_gps": return d.chuaViTri
+    case "approval": return d.choDuyet
+    case "approved": return d.daDuyet
+    default: return d.thieu
+  }
 }
 
-/** Dòng thô của `khach_thieu_anh_theo_nv` → bảng đếm theo mã NV (`nv_id` NULL = chưa phân công). */
+const DEM_RONG: DemNv = { thieu: 0, chuaAnh: 0, chuaViTri: 0, choDuyet: 0, daDuyet: 0 }
+
+/**
+ * Dòng thô của `khach_thieu_anh_theo_nv` (mig 264) + `khach_da_duyet_theo_nv` (mig 267) → bảng đếm theo mã NV (`nv_id` NULL =
+ * chưa phân công). Hai hàm trả hai tập NV khác nhau: NV chỉ có điểm đã duyệt (không còn thiếu gì) vẫn có dòng, các số khác 0.
+ */
 export function bangDemNv(
-  ds: Array<{ nv_id?: string | null; so_thieu?: unknown; so_chua_anh?: unknown; so_chua_vi_tri?: unknown; so_cho_duyet?: unknown }>
+  ds: Array<{ nv_id?: string | null; so_thieu?: unknown; so_chua_anh?: unknown; so_chua_vi_tri?: unknown; so_cho_duyet?: unknown }>,
+  daDuyet: Array<{ nv_id?: string | null; so_da_duyet?: unknown }> = []
 ): Map<string, DemNv> {
   const m = new Map<string, DemNv>()
   for (const r of ds) {
@@ -54,15 +70,20 @@ export function bangDemNv(
       chuaAnh: Number(r.so_chua_anh) || 0,
       chuaViTri: Number(r.so_chua_vi_tri) || 0,
       choDuyet: Number(r.so_cho_duyet) || 0,
+      daDuyet: 0,
     })
+  }
+  for (const r of daDuyet) {
+    const k = r.nv_id ?? CHUA_PHAN_CONG
+    m.set(k, { ...(m.get(k) ?? DEM_RONG), daDuyet: Number(r.so_da_duyet) || 0 })
   }
   return m
 }
 
 /**
- * Lựa chọn của ô "Nhân viên phụ trách": "Chưa phân công" trước, rồi mọi NV CÒN VIỆC (có trong bảng đếm — kể cả chủ NPP / quản
- * lý đứng tên khách, kể cả người đã nghỉ mà khách chưa giao lại) + mọi NVBH đang làm (đã xong thì hiện 0). Số theo TAB ĐANG XEM;
- * xếp nhiều trước — câu hỏi của chủ nhà là "ai còn bao nhiêu" — rồi theo tên.
+ * Lựa chọn của ô "Nhân viên phụ trách": "Chưa phân công" trước, rồi mọi NV có trong bảng đếm (còn việc, hoặc chỉ có điểm đã
+ * duyệt — kể cả chủ NPP / quản lý đứng tên khách, kể cả người đã nghỉ mà khách chưa giao lại) + mọi NVBH đang làm (đã xong thì
+ * hiện 0). Số theo TAB ĐANG XEM; xếp nhiều trước — câu hỏi của chủ nhà là "ai còn bao nhiêu" — rồi theo tên.
  */
 export function luaChonNhanVien(dem: Map<string, DemNv>, nguoi: NguoiNv[], tab: TabDiemBan): LuaChonNv[] {
   const theoId = new Map(nguoi.map((u) => [u.id, u]))

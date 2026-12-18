@@ -9,7 +9,7 @@ import { dangNhap, FAKE } from "./helpers"
  *     · Đã duyệt: NVBH chụp lại / xoá / dời vị trí → YÊU CẦU chờ duyệt, ảnh / toạ độ chưa đổi; rút được; gửi lại cùng ô
  *       thì yêu cầu cũ bị thay (file của nó xoá khỏi kho).
  *     · Chủ NPP duyệt → áp vào ảnh, file cũ xoá; từ chối (kèm lý do) → giữ nguyên; "Duyệt tất cả".
- *     · Màn "Điểm bán cần cập nhật" có tab "Chờ duyệt" cho người duyệt.
+ *     · Màn "Điểm bán cần cập nhật" có tab "Chờ duyệt" — từ 18/12/2026 cho mọi vai (NVBH chỉ xem; e2e/diem-ban-da-duyet.spec.ts).
  *     · Check-in ghé thăm không còn ô chụp ảnh.
  *   RPC giả ở e2e/fixture.mjs (luật thật + bộ thử SQL: scripts/sql/thu-244-duyet-anh-diem-ban.sql).
  */
@@ -232,7 +232,7 @@ test("chủ NPP: duyệt thay ảnh (file cũ xoá), từ chối dời vị trí
   await expect.poll(fileTrongKho).toEqual([MOI_1])
 })
 
-test("màn Điểm bán cần cập nhật: tab Chờ duyệt cho người duyệt (chưa duyệt / có yêu cầu chờ); NVBH không có tab", async ({ page }) => {
+test("màn Điểm bán cần cập nhật: tab Chờ duyệt (chưa duyệt / có yêu cầu chờ) — người duyệt Mở để duyệt; NVBH cũng có tab, chỉ xem", async ({ page }) => {
   await dungDuLieu(false)
   await api(`customers?id=eq.${KHACH_NHOM}`, "PATCH", { photo_approved_at: "2026-09-29T03:00:00Z", photo_approved_by: OWNER })
   await api("customer_photo_requests", "POST", [{ id: "yc-nhom", org_id: ORG, customer_id: KHACH_NHOM, kind: "pin_clear", status: "pending",
@@ -250,10 +250,19 @@ test("màn Điểm bán cần cập nhật: tab Chờ duyệt cho người duy�
   // Mở thẳng khối ảnh điểm bán — nút Duyệt nằm trong đó (chủ nhà 20/10/2026: "mở ra … ở phần chụp ảnh luôn").
   await expect(dong("Tạp hoá Cô Ba").getByRole("link", { name: "Mở để duyệt" })).toHaveAttribute("href", `/customers/${KHACH}#anh-diem-ban`)
 
-  await doiVai("sales")
-  await page.reload()
-  await expect(page.getByRole("button", { name: /Còn thiếu/ })).toBeVisible()
-  await expect(page.getByRole("button", { name: /Chờ duyệt/ })).toHaveCount(0)
+  // Chủ nhà 18/12/2026 ("thêm phần chờ duyệt và đã duyệt"): NVBH cũng có tab — chỉ điểm bán mình phụ trách (RLS), nút chỉ xem.
+  await api("customer_assignments", "POST", [{ id: "pc-duyet-nvbh", org_id: ORG, customer_id: KHACH, user_id: OWNER, role: "primary", status: "active" }])
+  try {
+    await doiVai("sales")
+    await page.reload()
+    await page.getByRole("button", { name: /Chờ duyệt/ }).click()
+    await expect(ds.locator(":scope > div")).toHaveCount(1)
+    await expect(dong("Tạp hoá Cô Ba")).toContainText("Chưa duyệt ảnh + vị trí")
+    await expect(dong("Tạp hoá Cô Ba").getByRole("link", { name: "Xem điểm bán" })).toHaveAttribute("href", `/customers/${KHACH}#anh-diem-ban`)
+    await expect(ds.getByRole("link", { name: "Mở để duyệt" })).toHaveCount(0)
+  } finally {
+    await api("customer_assignments?id=eq.pc-duyet-nvbh", "DELETE")
+  }
 })
 
 test("form Sửa thông tin: lưu sửa khách KHÔNG gửi lại toạ độ — không đè vị trí vừa được duyệt dời", async ({ page }) => {

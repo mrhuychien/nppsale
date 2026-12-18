@@ -793,6 +793,24 @@ hàng nào còn bao nhiêu điểm chưa cập nhật"*.
   `docDemTheoNv` trả null → ẩn ô, bỏ `?nv=`. Hàm đếm gọi GET (chỉ đọc).
 - Bộ thử: `tests/diem-ban-theo-nv.test.ts`, `e2e/diem-ban-theo-nv.spec.ts` (hàm giả: `e2e/fixture.mjs`).
 
+### Điểm bán cần cập nhật: Chờ duyệt + Đã duyệt cho mọi vai
+Chủ nhà 18/12/2026 (mig 267): *"Thêm chức năng: Trong Bán hàng> Điểm bán cần cập nhật của nhân viên, thêm phần chờ duyệt và đã
+duyệt"* — chụp xong là điểm bán biến khỏi danh sách, NVBH không biết thứ mình gửi đang chờ hay đã được duyệt.
+- **Chờ duyệt cho MỌI vai** (trước chỉ người duyệt): `khach_cho_duyet_anh` là SECURITY INVOKER nên NVBH gọi được ngay (RLS chỉ còn
+  khách mình) — không cần migration; đường cũ (sổ chưa 253) cũng đọc `docDuyetAnh` cho mọi vai. Nút chung `NutMoDiemBan`: người
+  duyệt (`canApprovePhotos`) "Mở để duyệt", người khác "Xem điểm bán" — cùng `linkAnhDiemBan`.
+- **Tab Đã duyệt** (`approved`, `khach_da_duyet_anh(p_offset, p_limit, p_nv)`): khách active có `photo_approved_at`, MỚI DUYỆT
+  TRƯỚC (rồi tên, id — trang không lặp), kèm số ảnh, số yêu cầu đổi đang chờ (điểm ấy nằm ở CẢ hai tab), lúc + tên người duyệt:
+  thẻ "Duyệt dd/MM/yyyy · tên" như chi tiết khách (người duyệt đã xoá → chỉ ngày). Còn yêu cầu đổi thì người duyệt có "Mở để duyệt".
+- Số ở ô Nhân viên khi xem Đã duyệt: hàm RIÊNG `khach_da_duyet_theo_nv()` — **không sửa `khach_thieu_anh_theo_nv`** (production đang
+  gọi; đổi kiểu trả về là DROP + tạo lại lúc migration chạy, chạy lại mig 264 sau đó hỏng). `docDemTheoNv` gọi hai hàm CÙNG LÚC
+  bằng GET → `bangDemNv(thieu, daDuyet)` (`DemNv.daDuyet`); NV chỉ có điểm đã duyệt vẫn có dòng.
+- Một lượt tải = mọi tab một đợt (`taiRpc`: tab đang xem 50 dòng, tab khác 1 dòng để lấy tổng — `coTrang`), một chốt `conHieuLuc`.
+- Sổ chưa chạy 267: `docDaDuyet` bắt `chuaCoRpc` NGAY (→ `null`, `daDuyetCo` = false, thôi hỏi) → chỉ ẩn tab Đã duyệt. Đừng để lỗi
+  ấy rơi ra `load`: lần đầu nó tưởng sổ thiếu mig 253 và lùi CẢ màn về cách cũ. Đường cũ không có tab Đã duyệt.
+- Bộ thử: `scripts/sql/thu-267-diem-ban-da-duyet.sql` (12 dòng, RLS NVBH + đếm theo NV = danh sách lọc cùng NV),
+  `tests/diem-ban-da-duyet.test.ts`, `e2e/diem-ban-da-duyet.spec.ts`; khám sổ dòng 106.
+
 ### Vị trí: đọc có sai số, đối chiếu vị trí điểm bán ĐANG LƯU
 Chủ nhà 23/11/2026 (Ghé thăm "Chị Nga 81": check-in 20.916420, 106.341170 "Cách điểm bán 75.82 km"; ghim Google Maps 20.848420,
 106.678727 Lê Chân "1 giờ 20 phút"): *"Kiểm tra tại sao toạ độ vị trí trên google maps và trên app lại lệch nhau?"*

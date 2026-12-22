@@ -22,6 +22,8 @@ import { InvoiceEditor } from "@/components/orders/invoice-editor"
 import { PosDesktopRedirect } from "@/components/sell/pos-desktop-redirect"
 import { posEditInvoiceHref } from "@/lib/nav/pos-preview"
 import type { ReissueSeedLine } from "@/lib/orders/invoice-editor"
+import { COT_PCT_DAU, COT_PCT_DONG, ckPctCuaDongSo, giamCaTo } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 
 interface LineRow {
   order_line_id: string | null
@@ -35,6 +37,9 @@ interface LineRow {
   is_exchange: boolean
   note: string | null
   product?: { name?: string | null; sku?: string | null } | null
+  /** Giảm giá dòng gõ theo % (mig 268). */
+  discount_pct?: number | null
+  gross_unit_price?: number | null
 }
 
 interface InvRow {
@@ -42,6 +47,8 @@ interface InvRow {
   invoice_code: string
   status: string
   order_id: string
+  subtotal: number | null
+  discount_pct?: number | null
   order?: { order_code?: string | null } | null
   customer?: { group_id?: string | null } | null
 }
@@ -62,20 +69,25 @@ export default function EditSalesInvoicePage() {
     let cancelled = false
     ;(async () => {
       const [invRes, lineRes] = await Promise.all([
-        supabase
-          .from("sales_invoices")
-          .select(
-            "id, invoice_code, status, order_id, order:sales_orders(order_code), customer:customers(group_id)"
-          )
-          .eq("id", id)
-          .maybeSingle(),
-        supabase
-          .from("sales_invoice_lines")
-          .select(
-            "order_line_id, product_id, unit_name, conversion_factor, quantity, unit_price, line_discount, vat_rate, is_exchange, note, product:products(name, sku)"
-          )
-          .eq("invoice_id", id)
-          .order("sort_order", { ascending: true }),
+        /* `subtotal` + chiết khấu gõ theo % (mig 268): giảm giá cả đơn của tờ phải đi sang tờ lập lại. */
+        docKemCotMoi((moi) =>
+          supabase
+            .from("sales_invoices")
+            .select(
+              `id, invoice_code, status, order_id, subtotal, order:sales_orders(order_code), customer:customers(group_id)${moi ? COT_PCT_DAU : ""}`
+            )
+            .eq("id", id)
+            .maybeSingle()
+        ),
+        docKemCotMoi((moi) =>
+          supabase
+            .from("sales_invoice_lines")
+            .select(
+              `order_line_id, product_id, unit_name, conversion_factor, quantity, unit_price, line_discount, vat_rate, is_exchange, note, product:products(name, sku)${moi ? COT_PCT_DONG : ""}`
+            )
+            .eq("invoice_id", id)
+            .order("sort_order", { ascending: true })
+        ),
       ])
       if (cancelled) return
       const e = invRes.error || lineRes.error
@@ -107,6 +119,7 @@ export default function EditSalesInvoicePage() {
               productName: l.product?.name || "—",
               sku: l.product?.sku || null,
               note: l.note,
+              ...ckPctCuaDongSo(l),
             }))
           )
         }
@@ -144,7 +157,7 @@ export default function EditSalesInvoicePage() {
         orderId={inv.order_id}
         orderCode={inv.order?.order_code || ""}
         priceGroupId={inv.customer?.group_id ?? null}
-        reissueOf={{ invoiceId: inv.id, invoiceCode: inv.invoice_code, lines: seed }}
+        reissueOf={{ invoiceId: inv.id, invoiceCode: inv.invoice_code, lines: seed, giam: giamCaTo(seed, inv) }}
         priceWarnPct={user?.price_edit_max_increase_pct ?? 10}
         backHref={`/sales-invoices/${inv.id}`}
       />

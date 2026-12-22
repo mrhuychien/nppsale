@@ -6,21 +6,24 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { docTheoLoId } from "@/lib/supabase/aggregate"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import type { NguonDong } from "./cac-man"
 
 /** Mọi dòng của các phiếu `ids` — bảng / cột khoá ngoài / câu chọn khai ở `cac-man.ts` (`DONG_*`). */
 export function napDong<T>(supabase: SupabaseClient, nguon: NguonDong, ids: readonly string[]): Promise<T[]> {
   if (ids.length === 0) return Promise.resolve([])
+  const doc = (lo: string[], from: number, to: number, them = "") =>
+    supabase
+      .from(nguon.bang)
+      .select(nguon.chon + them, { count: "exact" })
+      .in(nguon.cot, lo)
+      /* ⚠ Khoá duy nhất — các trang đọc song song không được lặp / sót dòng. */
+      .order("id")
+      .range(from, to)
+  const { cotMoi } = nguon
   return docTheoLoId<T>(
     ids,
-    (lo, from, to) =>
-      supabase
-        .from(nguon.bang)
-        .select(nguon.chon, { count: "exact" })
-        .in(nguon.cot, lo)
-        /* ⚠ Khoá duy nhất — các trang đọc song song không được lặp / sót dòng. */
-        .order("id")
-        .range(from, to),
+    (lo, from, to) => (cotMoi ? docKemCotMoi((moi) => doc(lo, from, to, moi ? cotMoi : "")) : doc(lo, from, to)),
     nguon.ten
   )
 }

@@ -148,9 +148,12 @@ describe("/sell: giảm giá cả đơn", () => {
     expect(CART).toContain("nguoiDungTen, cart.docDiscount ?? null]")
   })
   it("sửa đơn đã lưu nạp lại giảm đơn; không đọc được subtotal thì 0", () => {
-    expect(EDIT).toContain("subtotal\"")
+    expect(EDIT).toMatch(/sales_user_id, subtotal\$\{moi \? COT_PCT_DAU : ""\}/)
     expect(EDIT).toMatch(/const giamDonDaLuu = head\.subtotal == null \? 0 : giamCuaChungTu\(/)
-    expect(EDIT).toContain('docDiscount: { value: giamDonDaLuu, unit: "vnd" },')
+    /* Gõ theo % thì mở lại ở % (`oGiamDonTuSo`) — chủ nhà 22/12/2026; số thật: tests/chiet-khau-pct.test.ts. */
+    expect(EDIT).toMatch(/const giamDon = oGiamDonTuSo\(\{\s*giam: giamDonDaLuu, pct: pctDonTuSo\(head, lines\)/)
+    expect(EDIT).toContain("docDiscount: giamDon.o,")
     expect(EDIT).toContain("docDiscountGoc: giamDonDaLuu,")
+    expect(EDIT).toContain("docDiscountPctGoc: giamDon.giu,")
   })
 })

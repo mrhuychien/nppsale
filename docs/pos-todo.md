@@ -15,21 +15,17 @@ ngay là chưa làm chứ không phải hỏng.
 
 **Chỗ:** cột `GIẢM` của bảng hàng (spec §5) và dòng `Giảm giá đơn` trong panel.
 
-**Thiếu:** bảng chứng từ hiện chỉ có cột **số tiền đã quy đổi**, không có
-cột `discount_unit`. Nên một dòng gõ `5%` lưu xuống thành `33.500`, và lần
-mở lại nó hiện `33.500 ₫` chứ không phải `5 %`.
+**ĐÃ NỐI (22/12/2026, mig 268).** Sổ nhớ % đã gõ ở `discount_pct` (đơn, dòng đơn,
+hoá đơn, dòng hoá đơn) kèm `gross_unit_price` (đơn giá trước khoản giảm ấy). Dòng
+gõ `5%` mở lại vẫn là `5 %`, tờ in hiện "5%". Luật soát: `src/lib/pos/giam-pct.ts`.
 
-**Đang hiện:** đúng số tiền — **con số không sai**, chỉ mất thông tin
-"người dùng đã gõ theo đơn vị nào". Trong cùng một phiên thì đơn vị được
-giữ ở state client nên đổi số lượng vẫn chạy đúng luật.
+**Còn hiện số tiền khi:** gõ bằng tiền; chứng từ lập trước mig 268 (không biết đã
+gõ gì — không điền ngược); % trong sổ không còn khớp đơn giá; người mở không có
+quyền tự giảm mức ấy (% vẫn đi kèm, lưu lại không đổi gì thì tờ in giữ "5%").
 
-**Muốn sống qua lần mở lại** thì cần thêm một cột `discount_unit` — đó là
-đổi schema, nằm ngoài đợt này.
-
-**Rà soát (đợt 7):** phần TIỀN nay ghi đúng hai bậc. `listPrice` là GIÁ
-BẢNG thật (`unitPriceFor`), `price` là giá đang áp dụng, nên
-`sales_order_lines.line_discount` gộp cả khoản giảm gõ tay LẪN phần người
-bán tự hạ giá — bản đầu chỉ ghi khoản đầu.
+**Phần TIỀN (đợt 7) không đổi:** `listPrice` là GIÁ BẢNG thật (`unitPriceFor`),
+`price` là giá đang áp dụng, nên `sales_order_lines.line_discount` gộp cả khoản
+giảm gõ tay LẪN phần người bán tự hạ giá.
 
 ---
 

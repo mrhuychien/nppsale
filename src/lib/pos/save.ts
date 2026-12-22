@@ -34,6 +34,7 @@ import { saveReceiptLines, saveReturnLines, suaPhieuNhapDaXong } from "@/lib/pur
 import { percentToRatio } from "@/lib/purchasing/return-form"
 import type { ReceiptLine } from "@/lib/purchasing/receipt-form"
 import { lineGross, discountAmount } from "@/lib/pos/discount"
+import { ckPctCuaDong } from "@/lib/pos/giam-pct"
 import type { PosLine } from "@/lib/pos/types"
 import type { CartLine } from "@/lib/sell/cart"
 import type { ReturnCartLine } from "@/lib/sell/returns"
@@ -57,20 +58,22 @@ export function posLinesToCart(lines: readonly PosLine[]): CartLine[] {
   return lines.map((l) => {
     const g = lineGross(l.qty, l.price)
     const giam = discountAmount(l.discount, g)
+    /**
+     * ⚠ QUY KHOẢN GIẢM VỀ ĐƠN GIÁ. TIỀN của dòng nằm trọn ở `unit_price`;
+     * gửi giá gốc rồi bỏ khoản giảm là đơn ghi cao hơn số đã thoả thuận.
+     *
+     * Cách NHẬP thì đi riêng: gõ theo % là cặp (%, giá trước giảm) đi theo
+     * ở `ckPct` để mở lại và in ra vẫn thấy "5%" (mig 268, chủ nhà
+     * 22/12/2026). `l.ckPct` = cặp nạp từ sổ mà ô giảm giá phải để bằng tiền.
+     */
+    const net = l.qty > 0 ? Math.round((g - giam) / l.qty) : 0
+    const ckPct = ckPctCuaDong({ price: l.price, qty: l.qty, net, discount: l.discount }) ?? l.ckPct
     return {
       productId: l.productId,
       unit: l.unit,
       qty: l.qty,
-      /**
-       * ⚠ QUY KHOẢN GIẢM VỀ ĐƠN GIÁ. Bảng `sales_order_lines` không có
-       * cột giảm theo dòng; giỏ của `/sell` cũng chỉ mang một `price`.
-       * Gửi giá gốc rồi bỏ khoản giảm là đơn ghi cao hơn số đã thoả
-       * thuận. Quy về đơn giá giữ đúng TIỀN — thứ duy nhất đi vào sổ.
-       *
-       * Hệ quả: mở lại đơn sẽ thấy đơn giá đã trừ, không thấy "giảm 5%".
-       * Đó chính là mục 1 của `docs/pos-todo.md`.
-       */
-      price: l.qty > 0 ? Math.round((g - giam) / l.qty) : 0,
+      price: net,
+      ...(ckPct ? { ckPct } : {}),
       /**
        * ⚠ GIÁ BẢNG, KHÔNG PHẢI GIÁ ĐÃ GÕ. Bản đầu đặt `listPrice =
        * l.price`: `lineDiscountOf` khi đó luôn ra đúng khoản giảm theo

@@ -65,7 +65,7 @@ import { generateOrderCode } from "@/lib/utils"
 import { cartTotals, priceViolation, ceilingFor, giaTruocGiamTuSo } from "@/lib/sell/cart"
 import { GIAM_TOI_DA_GIA_TRA_PCT, duoiSanGiaTra, returnFloorFor } from "@/lib/sell/returns"
 import { unitPriceFor, conversionFor, sellableUnits, stockInUnit } from "@/lib/sell/pricing"
-import { kepGiamGia, kiemGiamGia, nhanTranGiamGia, userDiscountRulesFrom, userPriceRulesFrom } from "@/lib/pricing"
+import { kepGiamGia, kiemGiamGia, nhanTranGiamGia, userDiscountRulesFrom, userPriceRulesFrom, vuotTranGiam } from "@/lib/pricing"
 import { isSaleLineOverstock } from "@/lib/orders/stock-check"
 import { toStockLines } from "@/lib/sell/stock"
 import { timXepHang } from "@/lib/search"
@@ -80,7 +80,9 @@ import { savePosOrder, posLinesToCart, posLinesToReturnCart } from "@/lib/pos/sa
 import { vatChungCuaDong, vatChungKeTiep } from "@/lib/pos/vat"
 import { formatCurrency } from "@/lib/utils"
 import { discountAmount, lineGross, switchUnit, type DiscountInput } from "@/lib/pos/discount"
-import { giamCuaChungTu } from "@/lib/pos/invoice-discount"
+import { oGiamDonTuSo, pctDonGhiSo, vaDongCkPct } from "@/lib/pos/giam-pct"
+import { COT_PCT_DON, ganCkPct, giamCaDon, type DonGiamGia } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import { doiDonViDong, doiDonViDongTra, donViHienThi } from "@/lib/pos/units"
 import { posTotals } from "@/lib/pos/totals"
 import type { PosBadge, PosLine } from "@/lib/pos/types"
@@ -169,8 +171,11 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
   const [heldReturnId, setHeldReturnId] = useState<string | null | undefined>(orderId ? undefined : null)
   const [khach, setKhach] = useState<PosPartner | null>(null)
   const [docDiscount, setDocDiscount] = useState<DiscountInput>({ value: 0, unit: "vnd" })
-  /** Khoản giảm đơn đã có khi mở đơn cũ — NV không có quyền vẫn lưu được nếu giữ nguyên. */
-  const [giamDonGoc, setGiamDonGoc] = useState(0)
+  /**
+   * Khoản giảm đơn đã có khi mở đơn cũ — NV không có quyền vẫn lưu được nếu giữ nguyên (`tien`). `pct` = % của sổ mà ô phải để
+   * bằng tiền (`oGiamDonTuSo`): không đổi số tiền thì lưu lại vẫn là "5%" trên tờ in.
+   */
+  const [giamDonGoc, setGiamDonGoc] = useState<{ tien: number; pct: number | null }>({ tien: 0, pct: null })
   const [ngayGiao, setNgayGiao] = useState("")
   const [dieuKhoan, setDieuKhoan] = useState("COD")
   const [nvbh, setNvbh] = useState("")
@@ -261,6 +266,9 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
   const rules = userPriceRulesFrom(user)
   /* ⚠ QUYỀN GIẢM GIÁ (mig 185): tắt thì ô giảm dòng và giảm đơn ẩn. */
   const quyenGiam = useMemo(() => userDiscountRulesFrom(user), [user])
+  /* Cho hiệu ứng nạp đơn đọc quyền MỚI NHẤT: hồ sơ người dùng có thể về sau lúc hiệu ứng bắt đầu chạy. */
+  const quyenGiamRef = useRef(quyenGiam)
+  quyenGiamRef.current = quyenGiam
   const isSales = user?.role === "sales"
   const canEditPrice = !isSales || rules.allow_price_edit
   const maxIncreasePct = Number(rules.price_edit_max_increase_pct ?? 0)
@@ -314,7 +322,7 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
   )
 
   const patchLine = useCallback((key: string, p: Partial<PosLine>) => {
-    setLines((cu) => cu.map((l) => (l.key === key ? { ...l, ...p } : l)))
+    setLines((cu) => cu.map((l) => (l.key === key ? vaDongCkPct(l, p) : l)))
   }, [])
 
   /**
@@ -527,10 +535,13 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
     ;(async () => {
       try {
         const sb = createClient()
-        const [h, ds, hd, rt] = await Promise.all([
-          sb.from("sales_orders")
-            .select("id, order_code, status, customer_id, payment_terms, expected_delivery, notes, sales_user_id, subtotal, customer:customers(store_name, phone, address, group_id)")
-            .eq("id", orderId).maybeSingle(),
+        const [h, dsTho, hd, rt] = await Promise.all([
+          /* Chiết khấu gõ theo % (mig 268) đọc kèm — sổ chưa có cột thì đọc lại không có nó, ô giảm giá để bằng tiền. */
+          docKemCotMoi((moi) =>
+            sb.from("sales_orders")
+              .select(`id, order_code, status, customer_id, payment_terms, expected_delivery, notes, sales_user_id, subtotal, customer:customers(store_name, phone, address, group_id)${moi ? COT_PCT_DON : ""}`)
+              .eq("id", orderId).maybeSingle()
+          ),
           loadInvoiceableLines(sb, orderId),
           sb.from("sales_invoices")
             .select("invoice_code").eq("order_id", orderId).eq("status", "posted")
@@ -554,12 +565,11 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
           order_code: string; status: string; customer_id: string
           payment_terms: string | null; expected_delivery: string | null
           notes: string | null; sales_user_id: string | null
-          subtotal?: number | null
           customer?: {
             store_name?: string | null; phone?: string | null
             address?: string | null; group_id?: string | null
           } | null
-        } | null
+        } & DonGiamGia | null
         if (!head) {
           setLoiNap("Không tìm thấy đơn này.")
           baoNapSauKhiVe("sua-don", batDau, { loi: "Không tìm thấy đơn này." })
@@ -581,59 +591,64 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
         const inv = ((hd.data as unknown) as Array<{ invoice_code: string }>) ?? []
         setIssuedCode(inv[0]?.invoice_code ?? null)
 
-        setLines(
-          ds
-            /* ⚠ BỎ DÒNG HÀNG ĐỔI. RPC trả cả dòng trả/đổi kèm đơn; chúng
-               không phải dòng hàng BÁN và không thuộc bảng này. */
-            .filter((r) => !r.isExchange && r.orderLineId)
-            .map((r) => {
-              /* ⚠ GIÁ BẢNG TRA LẠI THEO KHÁCH CỦA ĐƠN. Đơn đã lưu chỉ
-                 ghi `unit_price`; không tra lại thì mọi dòng trông như
-                 đúng giá bảng và chốt chặn giá im lặng. */
-              const listPrice = (() => {
-                const p = productById(r.productId)
-                return p ? unitPriceFor(p, r.unitName, head.customer?.group_id ?? null) : r.unitPrice
-              })()
-              /* ⚠ GIẢM GIÁ DÒNG ĐÃ LƯU dựng lại thành (giá trước giảm + khoản giảm) —
-                 nạp `unit_price` (đã trừ giảm) với giảm 0 thì dòng thành "giá dưới
-                 giá bảng" và `coGiaXau` chặn lưu một đơn chưa sửa gì (đội test
-                 04/10/2026, L-TS1). Cùng luật `/sell` (`orderLinesToCart`). */
-              const g = giaTruocGiamTuSo({ unitPrice: r.unitPrice, lineDiscount: r.lineDiscount, qty: r.orderedQty, listPrice })
-              return {
-                key: newKey(),
-                productId: r.productId,
-                sku: r.sku ?? "",
-                name: r.productName,
-                unit: r.unitName,
-                units: [{ unit_name: r.unitName, conversion: r.conversionFactor }],
-                qty: r.orderedQty,
-                price: g.price,
-                listPrice,
-                /* ⚠ THUẾ CỦA DÒNG ĐƠN (mig 183), không phải thuế danh mục —
-                   đơn cũ chưa có thì RPC tự rơi về thuế mặt hàng. */
-                vatRate: Number(r.vatRate) || 0,
-                discount: g.discount ?? { value: 0, unit: "vnd" as const },
-                giamGoc: g.giamGoc,
-                stock: r.availableBase,
-                ordered: r.orderedQty,
-                /* ⚠ SÀN CỦA STEPPER — spec §7.1. */
-                issued: r.invoicedQty,
-                note: r.note ?? undefined,
-              }
-            })
-        )
+        const ds = ganCkPct(dsTho, head)
+        const quyen = quyenGiamRef.current
+        const dongNap: PosLine[] = ds
+          /* ⚠ BỎ DÒNG HÀNG ĐỔI. RPC trả cả dòng trả/đổi kèm đơn; chúng
+             không phải dòng hàng BÁN và không thuộc bảng này. */
+          .filter((r) => !r.isExchange && r.orderLineId)
+          .map((r) => {
+            /* ⚠ GIÁ BẢNG TRA LẠI THEO KHÁCH CỦA ĐƠN. Đơn đã lưu chỉ
+               ghi `unit_price`; không tra lại thì mọi dòng trông như
+               đúng giá bảng và chốt chặn giá im lặng. */
+            const listPrice = (() => {
+              const p = productById(r.productId)
+              return p ? unitPriceFor(p, r.unitName, head.customer?.group_id ?? null) : r.unitPrice
+            })()
+            /* ⚠ GIẢM GIÁ DÒNG ĐÃ LƯU dựng lại thành (giá trước giảm + khoản giảm) —
+               nạp `unit_price` (đã trừ giảm) với giảm 0 thì dòng thành "giá dưới
+               giá bảng" và `coGiaXau` chặn lưu một đơn chưa sửa gì (đội test
+               04/10/2026, L-TS1). Cùng luật `/sell` (`orderLinesToCart`).
+               ⚠ Gõ theo % thì mở lại đúng "5%" (mig 268, chủ nhà 22/12/2026). */
+            const g = giaTruocGiamTuSo({ unitPrice: r.unitPrice, lineDiscount: r.lineDiscount, qty: r.orderedQty, listPrice, ck: r.ckPct, quyen })
+            return {
+              key: newKey(),
+              productId: r.productId,
+              sku: r.sku ?? "",
+              name: r.productName,
+              unit: r.unitName,
+              units: [{ unit_name: r.unitName, conversion: r.conversionFactor }],
+              qty: r.orderedQty,
+              price: g.price,
+              listPrice,
+              /* ⚠ THUẾ CỦA DÒNG ĐƠN (mig 183), không phải thuế danh mục —
+                 đơn cũ chưa có thì RPC tự rơi về thuế mặt hàng. */
+              vatRate: Number(r.vatRate) || 0,
+              discount: g.discount ?? { value: 0, unit: "vnd" as const },
+              giamGoc: g.giamGoc,
+              ...(g.ckPct ? { ckPct: g.ckPct } : {}),
+              stock: r.availableBase,
+              ordered: r.orderedQty,
+              /* ⚠ SÀN CỦA STEPPER — spec §7.1. */
+              issued: r.invoicedQty,
+              note: r.note ?? undefined,
+            }
+          })
+        setLines(dongNap)
 
         /* ⚠ GIẢM GIÁ CẢ ĐƠN ĐÃ LƯU PHẢI NẠP LẠI (mig 183). Trước đây ô này về 0
            khi mở đơn cũ, và lưu lại là mất khoản giảm — khách bị ghi nợ cao
-           hơn đơn đã chốt. Suy từ Σ(SL × giá) − subtotal như hóa đơn. */
+           hơn đơn đã chốt. Suy từ Σ(SL × giá) − subtotal như hóa đơn; gõ theo %
+           thì ô hiện lại % (mig 268). */
         {
-          const ban = ds.filter((r) => !r.isExchange && r.orderLineId)
-          const g = head.subtotal == null ? 0 : giamCuaChungTu(
-            ban.map((r) => ({ quantity: Number(r.orderedQty), unitPrice: Number(r.unitPrice) })),
-            head.subtotal
-          )
-          setDocDiscount({ value: g, unit: "vnd" })
-          setGiamDonGoc(g)
+          const g = giamCaDon(ds, head)
+          const t = posTotals({ lines: dongNap })
+          const { o, giu } = oGiamDonTuSo({
+            giam: g.tien, pct: g.pct, nen: t.gross, tran: t.gross - t.lineDiscount,
+            duocGo: !vuotTranGiam(g.tien, t.gross, quyen),
+          })
+          setDocDiscount(o)
+          setGiamDonGoc({ tien: g.tien, pct: giu })
         }
 
         /* Phiếu trả kèm đơn — cùng luật `editableReturnOf` với `/sell`. */
@@ -986,7 +1001,7 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
           }),
           { giam: totals.docDiscount, tienHang: totals.gross },
           quyenGiam,
-          giamDonGoc
+          giamDonGoc.tien
         )
         if (loi) { toast({ title: loi, variant: "destructive" }); return }
       }
@@ -1069,6 +1084,7 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
           returnLines: posLinesToReturnCart(retLines),
           /* ⚠ ĐI TRONG TẢI TRỌNG, KHÔNG ĐI TRONG `ctx` — xem mig 153. */
           salesUserId: nvbh || null,
+          docDiscountPct: pctDonGhiSo(docDiscount, totals.docDiscount, giamDonGoc),
         })
         /* ⚠ Đơn vượt hạn mức thì nói ra, vì đó là thứ NPP phải ngó trước khi xuất hàng. */
         const lyDoCanh =
@@ -1130,7 +1146,7 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
        là `luuDon` giữ bản `totals` của lần vẽ trước: thêm một dòng
        hàng trả rồi bấm F9 ngay là đơn ghi xuống bằng con số CŨ — sai
        tiền, và sai đúng kiểu không ai nhìn ra. */
-    [user, khach, lines, retLines, retReason, heldReturnId, chuKy, orderCode, dieuKhoan, ngayGiao, nvbh, orderId, productById, coGiaXau, canEditPrice, maxIncreasePct, router, toast, totals.docDiscount, totals.gross, totals.returnCredit, vuotHanMuc, giamDonGoc, quyenGiam, ketThuc, soTraDuoiSan, cauTraDuoiSan]
+    [user, khach, lines, retLines, retReason, heldReturnId, chuKy, orderCode, dieuKhoan, ngayGiao, nvbh, orderId, productById, coGiaXau, canEditPrice, maxIncreasePct, router, toast, docDiscount, totals.docDiscount, totals.gross, totals.returnCredit, vuotHanMuc, giamDonGoc, quyenGiam, ketThuc, soTraDuoiSan, cauTraDuoiSan]
   )
 
   /**

@@ -9,6 +9,7 @@
  */
 
 import type { DiscountInput } from "@/lib/pos/discount"
+import type { CkPctDong } from "@/lib/pos/giam-pct"
 
 export interface PosUnitOption {
   unit_name: string
@@ -57,6 +58,8 @@ export interface PosLine {
    * không có quyền giảm vẫn lưu được nếu không tăng nó (xem `CartLine.giamGoc`).
    */
   giamGoc?: number
+  /** Cặp % của sổ mà ô giảm giá đang để bằng tiền — xem `CartLine.ckPct`. Gõ lại giá / giảm giá thì bỏ. */
+  ckPct?: CkPctDong
   note?: string
 
   lotId?: string | null

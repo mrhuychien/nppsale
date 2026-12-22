@@ -450,6 +450,9 @@ describe("docs/pos-todo.md", () => {
   it("có và nói được những chỗ chờ dữ liệu", () => {
     const md = read("docs/pos-todo.md")
     expect(md.length).toBeGreaterThan(500)
-    expect(md).toContain("discount_unit")
+    /* Mục 1 đã nối (22/12/2026, mig 268): gọi đúng tên cột đang có, không còn bảo "cần thêm cột". */
+    expect(md).toContain("discount_pct")
+    expect(md).toContain("gross_unit_price")
+    expect(md).not.toContain("discount_unit")
   })
 })

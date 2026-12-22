@@ -58,6 +58,8 @@ export interface SellCartState {
   docDiscount?: DiscountInput
   /** Khoản giảm đơn ĐÃ CÓ khi mở sửa đơn (đồng) — xem `kiemQuyenGiamGia`. */
   docDiscountGoc?: number
+  /** % đã gõ của khoản ấy khi ô phải để bằng tiền (`oGiamDonTuSo`): không đổi số tiền thì tờ in vẫn là "5%" (mig 268). */
+  docDiscountPctGoc?: number | null
   /** Đang sửa đơn đã lưu hay đang soạn đơn mới. */
   editing: EditingOrder | null
 }
@@ -159,6 +161,51 @@ function validEditing(v: unknown): EditingOrder | null {
   }
 }
 
+/** Ô giảm giá cả đơn trong bản lưu — méo mó thì coi như không giảm. */
+function validDiscount(v: unknown): DiscountInput | undefined {
+  if (!v || typeof v !== "object") return undefined
+  const { value, unit } = v as Partial<DiscountInput>
+  if (unit !== "vnd" && unit !== "pct") return undefined
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? { value, unit } : undefined
+}
+
+/** Giỏ đọc lại từ bản lưu của máy. */
+export function gioTuBanLuu(saved: Partial<SellCartState>): SellCartState {
+  const editing = validEditing(saved.editing)
+  return {
+    cart: Array.isArray(saved.cart) ? saved.cart : [],
+    customerId: saved.customerId ?? null,
+    notes: saved.notes ?? "",
+    paymentTerms: saved.paymentTerms ?? "",
+    expectedDelivery: saved.expectedDelivery ?? "",
+    returnReason: saved.returnReason ?? "damaged",
+    returnLines: Array.isArray(saved.returnLines) ? saved.returnLines : [],
+    /**
+     * ⚠ BẢN LƯU CŨ KHÔNG CÓ KHOÁ NÀY — và lấy rỗng là SAI, không
+     *   phải là "chưa chọn". Giỏ lưu từ trước lần sửa này có thể
+     *   đang mở một đơn của nhân viên A; rỗng nghĩa là "đơn đứng
+     *   tên bạn", nên chỉ cần bấm Lưu một cái là đơn nhảy sang tên
+     *   NPP — doanh số và hoa hồng đi theo, mà người bấm không hề
+     *   chọn gì. Thiếu khoá thì lấy lại tên đang đứng đơn.
+     */
+    sellerId:
+      typeof saved.sellerId === "string" ? saved.sellerId : (editing?.salesUserId ?? ""),
+    /**
+     * ⚠ GIẢM GIÁ CẢ ĐƠN PHẢI SỐNG QUA TẢI LẠI TRANG (22/12/2026). Bản lưu
+     *   vẫn ghi nó mà lúc đọc lại thì bỏ: gõ giảm 5%, tắt màn hình nghe
+     *   điện thoại, mở lại là đơn về nguyên giá — và sửa một đơn NPP đã
+     *   giảm rồi bấm Lưu là xoá luôn khoản giảm, không ai báo.
+     */
+    docDiscount: validDiscount(saved.docDiscount),
+    docDiscountGoc: typeof saved.docDiscountGoc === "number" ? saved.docDiscountGoc : undefined,
+    docDiscountPctGoc: typeof saved.docDiscountPctGoc === "number" ? saved.docDiscountPctGoc : null,
+    // ⚠ Đọc lại có kiểm: bản lưu cũ (trước khi có tính năng sửa đơn)
+    // không có khoá này, và một `editing` méo mó thì mọi lần Lưu sau
+    // đó ghi đè lên một đơn không ai biết là đơn nào.
+    editing,
+  }
+}
+
 export function SellCartProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<SellCartState>(EMPTY)
   const [ready, setReady] = useState(false)
@@ -170,31 +217,7 @@ export function SellCartProvider({ children }: { children: React.ReactNode }) {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<SellCartState>
-        const editing = validEditing(saved.editing)
-        setState({
-          cart: Array.isArray(saved.cart) ? saved.cart : [],
-          customerId: saved.customerId ?? null,
-          notes: saved.notes ?? "",
-          paymentTerms: saved.paymentTerms ?? "",
-          expectedDelivery: saved.expectedDelivery ?? "",
-          returnReason: saved.returnReason ?? "damaged",
-          returnLines: Array.isArray(saved.returnLines) ? saved.returnLines : [],
-          /**
-           * ⚠ BẢN LƯU CŨ KHÔNG CÓ KHOÁ NÀY — và lấy rỗng là SAI, không
-           *   phải là "chưa chọn". Giỏ lưu từ trước lần sửa này có thể
-           *   đang mở một đơn của nhân viên A; rỗng nghĩa là "đơn đứng
-           *   tên bạn", nên chỉ cần bấm Lưu một cái là đơn nhảy sang tên
-           *   NPP — doanh số và hoa hồng đi theo, mà người bấm không hề
-           *   chọn gì. Thiếu khoá thì lấy lại tên đang đứng đơn.
-           */
-          sellerId:
-            typeof saved.sellerId === "string" ? saved.sellerId : (editing?.salesUserId ?? ""),
-          // ⚠ Đọc lại có kiểm: bản lưu cũ (trước khi có tính năng sửa đơn)
-          // không có khoá này, và một `editing` méo mó thì mọi lần Lưu sau
-          // đó ghi đè lên một đơn không ai biết là đơn nào.
-          editing,
-        })
+        setState(gioTuBanLuu(JSON.parse(raw) as Partial<SellCartState>))
       }
     } catch {
       // Cửa sổ ẩn danh, bộ nhớ bị chặn, JSON hỏng — giỏ rỗng vẫn dùng

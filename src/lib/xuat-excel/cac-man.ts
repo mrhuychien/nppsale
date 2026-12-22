@@ -35,6 +35,8 @@ export interface NguonDong {
   /** Cột khoá ngoài trỏ về phiếu. */
   cot: string
   chon: string
+  /** Cột chọn THÊM của migration mới — sổ chưa có thì đọc lại không kèm nó (`docKemCotMoi`). */
+  cotMoi?: string
   /** Tên trong câu báo lỗi. */
   ten: string
 }

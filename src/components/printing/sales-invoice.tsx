@@ -62,6 +62,7 @@ import { formatCurrency } from "@/lib/utils"
 import { stampVN, longDateVN, dateVN } from "@/lib/printing/doc-stamp"
 import { bangChuCoAm } from "@/lib/utils/number-to-vn-words"
 import { netDueOnInvoice } from "@/lib/orders/invoice-credit"
+import { chuPct, type CkPctDong } from "@/lib/pos/giam-pct"
 import { tachNhanLuuY } from "@/lib/printing/luu-y-in"
 import { chuoiVietQr, NOI_DUNG_QR_HOA_DON, type TaiKhoanNhan } from "@/lib/thanh-toan/vietqr"
 import { QrSvg } from "@/components/printing/qr-svg"
@@ -75,6 +76,11 @@ export interface SalesInvoiceLine {
   quantity: number
   unitPrice: number
   discount: number
+  /**
+   * Chiết khấu dòng GÕ THEO % (đã soát với đơn giá — `ckPctTuSo`): cột CK in "5%", cột Đ.giá in giá TRƯỚC khoản giảm ấy.
+   * Vắng = giảm bằng tiền / không giảm → in số tiền `discount`.
+   */
+  ckPct?: CkPctDong
   lineTotal: number
   /**
    * Ghi chú riêng của dòng hàng — in ngay dưới tên (chủ nhà chốt
@@ -132,11 +138,10 @@ export interface SalesInvoiceProps {
   salesPersonPhone?: string | null
   lines: SalesInvoiceLine[]
   total: number
-  /**
-   * Giảm giá CẢ ĐƠN của chứng từ (mig 183) — cộng với cột CK các dòng thành dòng "Chiết khấu hóa đơn" (`tongTrenToIn`).
-   * Vắng = 0 (chứng từ không có giảm cả đơn).
-   */
+  /** Giảm giá CẢ ĐƠN của chứng từ (mig 183) — dòng "Chiết khấu hóa đơn". Vắng = 0 (chứng từ không có giảm cả đơn). */
   invoiceDiscount?: number
+  /** % của khoản ấy khi gõ theo % (đã soát với số tiền — `pctDonTuSo`): dòng "Chiết khấu hóa đơn" in "5%" thay số tiền. */
+  invoiceDiscountPct?: number | null
   /**
    * Khoản trừ hàng trả ĐÃ HOÀN THÀNH của hóa đơn này.
    *
@@ -189,7 +194,7 @@ export interface GrossedLine extends SalesInvoiceLine {
   amount: number
   /** Đơn giá in ra. Xem `grossUpLines`: luôn thoả `price × SL − ck = amount`. */
   price: number
-  /** Chiết khấu dòng in ra cột CK, đã quy cùng thang với `amount`. */
+  /** Chiết khấu dòng (đồng), đã quy cùng thang với `amount`. Dòng gõ theo % thì cột CK in `ckPct.pct`, không in số này. */
   ck: number
 }
 
@@ -208,7 +213,16 @@ export interface GrossedLine extends SalesInvoiceLine {
  * đó hệ thống không có chiết khấu ở mức chứng từ nên tham số này bị cấm; nay
  * có. Các dòng quy lên `total + invoiceDiscount` (= tiền các dòng gồm thuế,
  * trước giảm đơn — thuế tính trên giá dòng trước giảm đơn, y như máy chủ), và
- * "Tổng cộng" = `total`. Ba dòng tổng của tờ do `tongTrenToIn` dựng.
+ * "Tổng cộng" = `total`.
+ *
+ * ⚠ HAI CHIẾT KHẤU, HAI CHỖ — CHỦ NHÀ 22/12/2026: "nếu mình giảm giá bằng tiền thì
+ * thể hiện bằng tiền, nếu bằng % thì thể hiện %. VD giảm giá 5% thì trên phiếu phần
+ * chiết khấu hiện 5% chứ ko hiện số tiền. Chiết khấu từng dòng thì hiện ở cột Chiết
+ * khấu còn chiết khấu tổng đơn thì hiển thị ở dòng chiết khấu hóa đơn." Nên:
+ *   · chiết khấu DÒNG chỉ ở cột CK, Thành tiền đã trừ nó;
+ *   · "Tổng tiền hàng" = `goodsTotal` = cột Thành tiền cộng lại;
+ *   · dòng "Chiết khấu hóa đơn" CHỈ là giảm giá cả đơn — đừng cộng CK dòng vào (bản
+ *     sáng 22/12 làm thế, chủ nhà bảo sửa); tiền hàng − chiết khấu = tổng cộng.
  *
  * ⚠ CỘT CK PHẢI THAM GIA PHÉP TÍNH, KHÔNG ĐƯỢC IN SỐ THÔ. In thẳng
  * `discount` bên cạnh một đơn giá đã quy đổi là dòng đó không còn cộng
@@ -216,7 +230,8 @@ export interface GrossedLine extends SalesInvoiceLine {
  * lệch. Nên `ck` quy cùng thang với `amount`, rồi `price` suy NGƯỢC từ
  * `(amount + ck) / SL` — đẳng thức đúng theo dựng, không theo may mắn.
  * Dòng không có chiết khấu thì `ck = 0` và `price = amount / SL`, y hệt
- * bản trước.
+ * bản trước. Dòng gõ theo % thì ngược lại: `price` là đơn giá TRƯỚC khoản
+ * giảm ấy (người đọc nhân "Đ.giá × SL − 5%" ra Thành tiền), `ck` suy ra.
  */
 export function grossUpLines(
   lines: SalesInvoiceLine[],
@@ -237,6 +252,10 @@ export function grossUpLines(
   const rows = lines.map((l, i) => {
     const amount = amounts[i]
     const qty = Number(l.quantity) || 0
+    if (l.ckPct) {
+      const price = l.ckPct.gia * ratio
+      return { ...l, amount, price, ck: Math.round(price * qty) - amount }
+    }
     const ck = Math.round(Number(l.discount || 0) * ratio)
     return {
       ...l,
@@ -246,29 +265,6 @@ export function grossUpLines(
     }
   })
   return { rows, goodsTotal }
-}
-
-/**
- * HAI SỐ ĐẦU CỦA BA DÒNG TỔNG — một luật cho tờ in (`SalesInvoice`) và Excel "như mẫu in" (`mauBanHang`).
- *
- * ⚠ CHỦ NHÀ 22/12/2026: "Kiểm tra mẫu in hóa đơn bán hàng. Tổng tiền hàng tính luôn tiền sau chiết khấu, tiền chiết khấu
- *   tính = 0". Bản cũ in "Tổng tiền hàng" = cột Thành tiền cộng lại (ĐÃ trừ CK dòng) và dòng chiết khấu CHỈ lấy giảm giá
- *   cả đơn — mà chiết khấu của nhân viên gần như luôn là chiết khấu DÒNG (sổ lưu đơn giá sau giảm + `line_discount`), nên
- *   tờ giấy ra tiền hàng sau chiết khấu và chiết khấu 0.
- *
- * Nay như khối tiền POS (Tổng tiền hàng → Giảm giá dòng → Giảm giá đơn) và khối Cộng tiền của màn hoá đơn:
- *   · `tienHang` = Σ Đ.giá × SL in trên tờ = cột Thành tiền + cột CK — TRƯỚC mọi chiết khấu;
- *   · `chietKhau` = Σ cột CK + giảm giá cả đơn;
- *   · "Tổng cộng" vẫn là `total`, và tiền hàng − chiết khấu = tổng cộng theo dựng (cột Thành tiền cộng đúng `goodsTotal`).
- */
-export function tongTrenToIn(
-  rows: readonly Pick<GrossedLine, "ck">[],
-  goodsTotal: number,
-  invoiceDiscount = 0
-): { tienHang: number; chietKhau: number } {
-  const ckDong = rows.reduce((s, r) => s + (Number(r.ck) || 0), 0)
-  const giamDon = Math.max(0, Math.round(Number(invoiceDiscount) || 0))
-  return { tienHang: goodsTotal + ckDong, chietKhau: ckDong + giamDon }
 }
 
 /**
@@ -315,7 +311,7 @@ export function SalesInvoice(props: SalesInvoiceProps) {
     org, title = "HÓA ĐƠN BÁN HÀNG", numberLabel = "Số HĐ",
     invoiceNumber, issuedAt, issuedHasTime, issuedText, customerName, customerAddress, customerPhone,
     salesPersonName, salesPersonPhone, lines,
-    total, invoiceDiscount = 0, returnCredit = 0, returnLines = [], notes = [], footerNote, paymentQr,
+    total, invoiceDiscount = 0, invoiceDiscountPct, returnCredit = 0, returnLines = [], notes = [], footerNote, paymentQr,
   } = props
   const chietKhauHD = Math.max(0, Math.round(Number(invoiceDiscount) || 0))
   const luuY = tachNhanLuuY(org.printNote)
@@ -325,8 +321,6 @@ export function SalesInvoice(props: SalesInvoiceProps) {
   const qtyTotal = lines.reduce((s, l) => s + Number(l.quantity || 0), 0)
 
   const { rows, goodsTotal } = grossUpLines(lines, total, chietKhauHD)
-  /* Tiền hàng TRƯỚC chiết khấu + chiết khấu (CK dòng + giảm đơn) — chủ nhà 22/12/2026, xem `tongTrenToIn`. */
-  const { tienHang, chietKhau } = tongTrenToIn(rows, goodsTotal, chietKhauHD)
   const netDue = netDueOnInvoice(total, returnCredit)
   /* Mã QR trả đúng số CÒN PHẢI THU (`netDue` — số dòng đọc thành chữ cuối bảng); âm / 0 là không còn gì để chuyển khoản. */
   const maQr =
@@ -435,7 +429,8 @@ export function SalesInvoice(props: SalesInvoiceProps) {
                 <td className={`${CELL} text-center`}>{l.unitName}</td>
                 <td className={`${CELL} text-center tabular-nums`}>{l.quantity}</td>
                 <td className={`${CELL} text-right tabular-nums`}>{formatCurrency(l.price)}</td>
-                <td className={`${CELL} text-right tabular-nums`}>{formatCurrency(l.ck)}</td>
+                {/* Gõ theo % thì in %, gõ bằng tiền thì in tiền (chủ nhà 22/12/2026). */}
+                <td className={`${CELL} text-right tabular-nums`}>{l.ckPct ? chuPct(l.ckPct.pct) : formatCurrency(l.ck)}</td>
                 <td className={`${CELL} text-right tabular-nums`}>{formatCurrency(l.amount)}</td>
               </tr>
             ))
@@ -478,24 +473,26 @@ export function SalesInvoice(props: SalesInvoiceProps) {
               chúng không thêm thông tin — đúng về mặt số học, nhưng tờ
               giấy đi tới tay khách phải giống tờ họ vẫn quen nhận.
 
-            ⚠ "Tổng tiền hàng" TRƯỚC mọi chiết khấu, "Chiết khấu hóa đơn" =
-              CK các dòng + giảm giá cả đơn (chủ nhà 22/12/2026 — xem
-              `tongTrenToIn`). "Tổng cộng" vẫn là `total` vì `Còn phải thu`
-              trừ từ đó.
+            ⚠ "Tổng tiền hàng" = cột Thành tiền cộng lại (đã trừ CK dòng),
+              "Chiết khấu hóa đơn" CHỈ là giảm giá cả đơn, in % khi gõ theo
+              % (chủ nhà 22/12/2026 — xem `grossUpLines`). "Tổng cộng" vẫn
+              là `total` vì `Còn phải thu` trừ từ đó.
           */}
           <tr className="font-bold">
             <td className={`${CELL} text-center`} colSpan={3}>Tổng tiền hàng</td>
             <td className={`${CELL} text-center tabular-nums`}>{qtyTotal}</td>
             <td className={CELL}></td>
             <td className={CELL}></td>
-            <td className={`${CELL} text-right tabular-nums`}>{formatCurrency(tienHang)}</td>
+            <td className={`${CELL} text-right tabular-nums`}>{formatCurrency(goodsTotal)}</td>
           </tr>
           <tr className="font-bold">
             <td className={`${CELL} text-center`} colSpan={3}>Chiết khấu hóa đơn ( )</td>
             <td className={CELL}></td>
             <td className={CELL}></td>
             <td className={CELL}></td>
-            <td className={`${CELL} text-right tabular-nums`}>{chietKhau > 0 ? `−${formatCurrency(chietKhau)}` : formatCurrency(0)}</td>
+            <td className={`${CELL} text-right tabular-nums`}>
+              {chietKhauHD <= 0 ? formatCurrency(0) : invoiceDiscountPct ? chuPct(invoiceDiscountPct) : `−${formatCurrency(chietKhauHD)}`}
+            </td>
           </tr>
           <tr className="font-bold">
             <td className={`${CELL} text-center`} colSpan={3}>Tổng cộng</td>

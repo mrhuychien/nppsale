@@ -21,6 +21,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { CheDoTraDaNhap } from "@/lib/returns/tra-da-nhap"
 import { laHetGio } from "@/lib/supabase/fetch-het-gio"
+import { dongPctTuNhap, pctDonDung, type CkPctDong } from "@/lib/pos/giam-pct"
 
 /**
  * Một dòng có thể xuất, do `get_invoiceable_lines` trả về.
@@ -56,6 +57,8 @@ export interface InvoiceableLine {
   availableBase: number
   isExchange: boolean
   note: string | null
+  /** Giảm giá dòng gõ theo % ở ĐƠN (mig 268) — hàm máy chủ không trả, `ganCkPct` gắn vào. Vắng = giảm bằng tiền / không giảm. */
+  ckPct?: CkPctDong
 }
 
 export interface InvoiceDraftLine {
@@ -69,6 +72,8 @@ export interface InvoiceDraftLine {
   vatRate: number
   isExchange: boolean
   note: string | null
+  /** Giảm giá dòng gõ theo %: % + đơn giá trước giảm — để tờ in hiện "5%" (mig 268). Vắng = hiện số tiền. */
+  ckPct?: CkPctDong
 }
 
 export interface InvoiceTotals {
@@ -347,6 +352,8 @@ export interface PostInvoicePayload {
    * [0, tiền hàng] và ghi `subtotal` SAU giảm — cùng nghĩa với đơn.
    */
   discount?: number
+  /** % của khoản giảm ấy khi gõ theo % (`pctDonGhiSo`) — tờ in hiện "5%" (mig 268). Rỗng = gõ bằng tiền. */
+  discountPct?: number | null
 }
 
 /**
@@ -368,6 +375,9 @@ export function dongGuiLen(l: InvoiceDraftLine) {
     vat_rate: l.vatRate,
     is_exchange: l.isExchange,
     note: l.note,
+    /* ⚠ LUÔN GỬI, kể cả rỗng (mig 268): vắng khoá thì máy chủ lấy % của dòng ĐƠN — tờ đã đổi sang giảm bằng tiền lại in "5%". */
+    discount_pct: l.ckPct?.pct ?? null,
+    gross_unit_price: l.ckPct?.gia ?? null,
   }
 }
 
@@ -375,12 +385,16 @@ export function dongGuiLen(l: InvoiceDraftLine) {
  * Khoá `discount` của tải trọng.
  *
  * ⚠ (mig 213) VẮNG KHOÁ ≠ KHÔNG GIẢM KHI SỬA HÓA ĐƠN: `reissue_invoice` thấy vắng khoá
- *   thì GIỮ giảm giá đơn của tờ cũ. Màn biết giảm giá (POS) gửi số, kể cả 0 — bỏ giảm là
- *   gửi `discount: 0`; màn không biết (sửa trên điện thoại) không gửi.
+ *   thì GIỮ giảm giá đơn của tờ cũ. Mọi màn nay đều biết giảm giá và gửi số, kể cả 0 — bỏ giảm là
+ *   gửi `discount: 0`.
+ *
+ * `discount_pct` đi kèm (mig 268): % đã gõ, CHỈ khi còn khớp số tiền trên các dòng đang gửi — xuất ít hàng hơn mà khoản giảm để
+ * bằng tiền thì không còn là 5% nữa.
  */
-export function giamGiaDonPayload(discount?: number) {
+export function giamGiaDonPayload(discount?: number, pct?: number | null, lines: readonly InvoiceDraftLine[] = []) {
   if (discount === undefined || discount === null) return {}
-  return { discount: Math.max(0, Math.round(Number(discount) || 0)) }
+  const giam = Math.max(0, Math.round(Number(discount) || 0))
+  return { discount: giam, discount_pct: pctDonDung({ pct, giam, dong: dongPctTuNhap(lines) }) }
 }
 
 /**
@@ -410,7 +424,7 @@ export async function postInvoice(
       payment_terms: payload.paymentTerms || null,
       notes: payload.notes || null,
       lines: lines.map(dongGuiLen),
-      ...giamGiaDonPayload(payload.discount),
+      ...giamGiaDonPayload(payload.discount, payload.discountPct, lines),
       ...returnAddsPayload(payload.returnAdds),
       ...(payload.returnEdits && payload.returnEdits.length > 0
         ? { return_edits: payload.returnEdits.map(suaTraGuiLen) }
@@ -736,7 +750,7 @@ export async function reissueInvoice(
       payment_terms: payload.paymentTerms || null,
       notes: payload.notes || null,
       lines: lines.map(dongGuiLen),
-      ...giamGiaDonPayload(payload.discount),
+      ...giamGiaDonPayload(payload.discount, payload.discountPct, lines),
       /**
        * ⚠ BỎ QUA HẲN KHI KHÔNG CÓ GÌ SỬA. Gửi `[]` cũng vô hại (RPC
        * đọc ra 0 dòng), nhưng một tải trọng không có khoá ấy là bằng

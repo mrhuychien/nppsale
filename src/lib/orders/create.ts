@@ -19,6 +19,12 @@ export interface OfflineOrderLine {
    * (mig 183). Thiếu thì hóa đơn lấy thuế của mặt hàng.
    */
   vat_rate?: number
+  /**
+   * Giảm giá dòng GÕ THEO % (mig 268): % + đơn giá trước giảm — chỉ để tờ in hiện "5%", tiền vẫn ở `unit_price`. Đi đôi; vắng
+   * = giảm bằng tiền / không giảm. Hàm máy chủ chưa biết hai khoá này thì bỏ qua.
+   */
+  discount_pct?: number
+  gross_unit_price?: number
 }
 
 export interface OfflineReturnLine {
@@ -68,6 +74,8 @@ export interface OfflineOrderPayload {
      *   hoa hồng và lương đều đếm theo nó.
      */
     sales_user_id?: string | null
+    /** Giảm giá CẢ ĐƠN gõ theo % (mig 268) — chỉ để tờ in hiện "5%"; tiền đã trừ trong `subtotal`. */
+    discount_pct?: number
   }
   lines: OfflineOrderLine[]
   /**
@@ -171,6 +179,7 @@ export function tachTaiTrongRpc(payload: OfflineOrderPayload): Record<string, un
       notes: payload.order.notes,
       status: payload.targetStatus ?? "draft",
       approval_reason: lyDoDuyet(payload),
+      ...(payload.order.discount_pct != null ? { discount_pct: payload.order.discount_pct } : {}),
     },
     lines: payload.lines,
     returns: payload.returns && payload.returnLines.length > 0 ? payload.returns : null,

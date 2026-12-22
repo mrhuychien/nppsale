@@ -82,7 +82,7 @@ describe("1. mở lại đơn có giảm giá dòng", () => {
   it("/sell/edit đọc line_discount; POS dựng lại bằng cùng hàm", () => {
     expect(read("src/app/(dashboard)/sell/edit/[id]/page.tsx")).toMatch(/"product_id, unit_name, quantity, unit_price, line_discount,/)
     const pos = read("src/components/pos/order-screen.tsx")
-    expect(pos).toContain("giaTruocGiamTuSo({ unitPrice: r.unitPrice, lineDiscount: r.lineDiscount, qty: r.orderedQty, listPrice })")
+    expect(pos).toContain("giaTruocGiamTuSo({ unitPrice: r.unitPrice, lineDiscount: r.lineDiscount, qty: r.orderedQty, listPrice, ck: r.ckPct, quyen })")
     expect(pos).toContain("price: g.price,")
     expect(pos).toContain("giamGoc: g.giamGoc,")
   })

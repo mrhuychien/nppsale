@@ -18,21 +18,22 @@ const dongHD = (p: Partial<InvoiceDraftLine>): InvoiceDraftLine => ({
 })
 
 describe("dòng hóa đơn lên RPC mang ĐỦ trường", () => {
-  it("mọi khoá của InvoiceDraftLine đều đi lên — kể cả vat_rate và note", () => {
-    const l = dongHD({})
+  it("mọi khoá của InvoiceDraftLine đều đi lên — kể cả vat_rate, note và cặp chiết khấu %", () => {
+    const l = dongHD({ lineDiscount: 10_526, ckPct: { pct: 5, gia: 105_263 } })
     const gui = dongGuiLen(l)
     expect(gui).toEqual({
       order_line_id: "sol1", product_id: "p1", unit_name: "hộp", conversion_factor: 1,
-      quantity: 2, unit_price: 100_000, line_discount: 0, vat_rate: 0.08, is_exchange: false, note: "giao chiều",
+      quantity: 2, unit_price: 100_000, line_discount: 10_526, vat_rate: 0.08, is_exchange: false, note: "giao chiều",
+      discount_pct: 5, gross_unit_price: 105_263,
     })
-    /* Thêm một trường vào InvoiceDraftLine mà quên ở đây là chốt này đỏ. */
-    expect(Object.keys(gui)).toHaveLength(Object.keys(l).length)
+    /* Thêm một trường vào InvoiceDraftLine mà quên ở đây là chốt này đỏ (`ckPct` là MỘT trường của app = hai cột của sổ). */
+    expect(Object.keys(gui)).toHaveLength(Object.keys(l).length + 1)
   })
 
   it("xuất lần đầu và lập lại đi qua CÙNG hàm, cùng gửi giảm giá đơn", () => {
     const S = readFileSync("src/lib/orders/post-invoice.ts", "utf8")
     expect(S.match(/lines: lines\.map\(dongGuiLen\)/g) ?? []).toHaveLength(2)
-    expect(S.match(/\.\.\.giamGiaDonPayload\(payload\.discount\)/g) ?? []).toHaveLength(2)
+    expect(S.match(/\.\.\.giamGiaDonPayload\(payload\.discount, payload\.discountPct, lines\)/g) ?? []).toHaveLength(2)
   })
 })
 

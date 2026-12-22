@@ -135,13 +135,14 @@ describe("tải trọng gửi RPC", () => {
   it("dongGuiLen bê đủ trường: dòng đơn, đơn vị, hệ số, thuế, hàng đổi, ghi chú", () => {
     expect(dongGuiLen(dong({ unitName: "Thung 24", conversionFactor: 24, quantity: 2, unitPrice: 240000, vatRate: 0.08, note: "x" })))
       .toEqual({ order_line_id: "sol1", product_id: "p1", unit_name: "Thung 24", conversion_factor: 24, quantity: 2,
-        unit_price: 240000, line_discount: 0, vat_rate: 0.08, is_exchange: false, note: "x" })
+        unit_price: 240000, line_discount: 0, vat_rate: 0.08, is_exchange: false, note: "x",
+        discount_pct: null, gross_unit_price: null })
   })
-  it("giamGiaDonPayload: vắng → không gửi khoá (Sửa HĐ giữ giảm cũ); 0 → gửi 0; âm → 0; lẻ → làm tròn", () => {
+  it("giamGiaDonPayload: vắng → không gửi khoá (Sửa HĐ giữ giảm cũ); 0 → gửi 0; âm → 0; lẻ → làm tròn; giảm bằng tiền → % null", () => {
     expect(giamGiaDonPayload(undefined)).toEqual({})
-    expect(giamGiaDonPayload(0)).toEqual({ discount: 0 })
-    expect(giamGiaDonPayload(-500)).toEqual({ discount: 0 })
-    expect(giamGiaDonPayload(12345.6)).toEqual({ discount: 12346 })
+    expect(giamGiaDonPayload(0)).toEqual({ discount: 0, discount_pct: null })
+    expect(giamGiaDonPayload(-500)).toEqual({ discount: 0, discount_pct: null })
+    expect(giamGiaDonPayload(12345.6)).toEqual({ discount: 12346, discount_pct: null })
   })
 })
 

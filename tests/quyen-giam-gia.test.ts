@@ -68,7 +68,7 @@ describe("gắn vào màn", () => {
   })
   it("POS mở đơn cũ nạp lại giảm giá đơn (trước đây về 0, lưu lại là mất)", () => {
     expect(POS_DON).toMatch(/sales_user_id, subtotal, customer:customers/)
-    expect(POS_DON).toMatch(/setDocDiscount\(\{ value: g, unit: "vnd" \}\)\s*setGiamDonGoc\(g\)/)
+    expect(POS_DON).toMatch(/setDocDiscount\(o\)\s*setGiamDonGoc\(\{ tien: g\.tien, pct: giu \}\)/)
   })
   it("cài đặt nhân viên có khối quyền giảm giá dưới quyền sửa giá, lưu riêng", () => {
     const i = CAI_DAT.indexOf("Quyền sửa giá khi tạo / sửa đơn")

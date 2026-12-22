@@ -1,5 +1,5 @@
 import type { OfflineOrderLine, OfflineOrderPayload } from "@/lib/orders/create"
-import { netPriceOf, type CartLine, type CartTotals } from "@/lib/sell/cart"
+import { ckPctCuaDong, ckPctDung, netPriceOf, pctDonDung, type CartLine, type CartTotals } from "@/lib/sell/cart"
 import { toReturnLine, type ReturnCartLine } from "@/lib/sell/returns"
 
 /**
@@ -38,6 +38,11 @@ export interface BuildPayloadInput {
    * chỗ chặn, không phải màn hình.
    */
   salesUserId?: string | null
+  /**
+   * Giảm giá CẢ ĐƠN gõ theo % (`pctDonGhiSo`), để tờ in hiện "5%" — mig 268. Rỗng = giảm bằng tiền / không giảm. TIỀN đã nằm
+   * trong `totals.subtotal`; ở đây chỉ là cách nhập.
+   */
+  docDiscountPct?: number | null
 }
 
 /**
@@ -71,9 +76,13 @@ export function lineTotalOf(line: Pick<CartLine, "qty" | "price">): number {
 
 export function toOrderLine(line: CartLine): OfflineOrderLine {
   const note = line.note?.trim()
-  /* ⚠ Giảm giá dòng quy về đơn giá (`netPriceOf`) — sổ không có cột giảm %;
-     `line_discount` so với giá bảng nên gồm luôn khoản giảm này. */
+  /* ⚠ Giảm giá dòng quy về đơn giá (`netPriceOf`); `line_discount` so với giá
+     bảng nên gồm luôn khoản giảm này. */
   const gia = netPriceOf(line)
+  /* Gõ theo % thì ghi thêm cặp (%, giá trước giảm) để tờ in hiện "5%" (mig 268) — cặp nạp từ sổ chỉ giữ khi đơn giá chưa đổi. */
+  const ck = line.ckPct
+    ? ckPctDung({ ...line.ckPct, net: gia, qty: line.qty })
+    : ckPctCuaDong({ price: line.price, qty: line.qty, net: gia, discount: line.discount })
   return {
     product_id: line.productId,
     unit_name: line.unit,
@@ -89,10 +98,18 @@ export function toOrderLine(line: CartLine): OfflineOrderLine {
     /* ⚠ THUẾ DÒNG ĐI XUỐNG ĐƠN (mig 183) — trước chỉ tổng thuế vào đầu đơn,
        và hóa đơn lấy lại thuế của danh mục thay cho thuế người bán đã chọn. */
     vat_rate: Number(line.vatRate) || 0,
+    ...(ck ? { discount_pct: ck.pct, gross_unit_price: ck.gia } : {}),
   }
 }
 
+/** Giảm giá cả đơn (đồng) nằm trong tải trọng: tiền hàng các dòng − `subtotal`. */
+function giamDonCua(lines: readonly OfflineOrderLine[], subtotal: number): number {
+  return Math.round(lines.reduce((s, l) => s + l.quantity * l.unit_price, 0)) - subtotal
+}
+
 export function buildOrderPayload(i: BuildPayloadInput): OfflineOrderPayload {
+  const lines = i.cart.map(toOrderLine)
+  const pct = pctDonDung({ pct: i.docDiscountPct, giam: giamDonCua(lines, i.totals.subtotal), dong: lines })
   return {
     clientRequestId: i.clientRequestId,
     order: {
@@ -108,8 +125,9 @@ export function buildOrderPayload(i: BuildPayloadInput): OfflineOrderPayload {
       notes: i.notes.trim() || null,
       /* Rỗng = chính người đang lập. Xem `OfflineOrderPayload`. */
       sales_user_id: i.salesUserId || null,
+      ...(pct !== null ? { discount_pct: pct } : {}),
     },
-    lines: i.cart.map(toOrderLine),
+    lines,
     // ⚠ Không có dòng trả thì KHÔNG tạo phiếu trả rỗng. Một phiếu trả 0
     // dòng vẫn hiện ở màn /returns chờ quản lý duyệt, và không ai biết
     // phải duyệt cái gì.

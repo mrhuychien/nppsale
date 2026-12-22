@@ -17,6 +17,9 @@ import { invoiceAddressOf, type CustomerAddressParts } from "@/lib/customers/add
 import { docGioSuaCuoi, gioSuaCuoi, mocInPhieuTra, ngayChungTu, ngayGioHoaDon } from "@/lib/printing/doc-stamp"
 import { hangDoiTraTrenBanIn, type InvoiceReturnRow } from "@/lib/orders/invoice-credit"
 import { giamCuaHoaDon } from "@/lib/pos/invoice-discount"
+import { pctDonTuSo, type DongPctDoc } from "@/lib/pos/giam-pct"
+import { COT_PCT_DAU, COT_PCT_DONG, ckPctCuaDongSo } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import { ORDER_STATUS_MAP } from "@/lib/constants"
 import { RECEIPT_ZONES } from "@/lib/purchasing/receipt-form"
 import { RETURN_REASONS as LY_DO_TRA_NCC } from "@/lib/purchasing/return-form"
@@ -37,7 +40,7 @@ export type LoaiPhieuXuat = "tra-ncc" | "nhap" | "tra-khach" | "thu" | "chi" | "
 const KHACH_IN = "customer:customers(store_name, billing_name, billing_address, address, ward, district, province, phone)"
 
 /** Câu chọn đầu phiếu — đủ cột cho tờ in (kèm `org_id` để đọc đầu công ty). */
-export const CHON_MOT_PHIEU: Record<LoaiPhieuXuat, { bang: string; chon: string; ten: string }> = {
+export const CHON_MOT_PHIEU: Record<LoaiPhieuXuat, { bang: string; chon: string; cotMoi?: string; ten: string }> = {
   "tra-ncc": {
     bang: "supplier_returns",
     chon: "id, org_id, return_code, return_date, warehouse_zone, subtotal, vat, vat_override, discount, total, status, reason, notes, created_by, supplier:suppliers(name, code)",
@@ -76,11 +79,13 @@ export const CHON_MOT_PHIEU: Record<LoaiPhieuXuat, { bang: string; chon: string;
   don: {
     bang: "sales_orders",
     chon: `id, org_id, order_code, order_date, status, subtotal, vat, total, ${KHACH_IN}, sales_user:users!sales_orders_sales_user_id_fkey(full_name, phone)`,
+    cotMoi: COT_PCT_DAU,
     ten: "đơn hàng",
   },
   "hoa-don": {
     bang: "sales_invoices",
     chon: `id, org_id, invoice_code, invoice_date, created_at, status, subtotal, total, notes, ${KHACH_IN}, sales_user:users!sales_invoices_sales_user_id_fkey(full_name, phone), order:sales_orders(order_code)`,
+    cotMoi: COT_PCT_DAU,
     ten: "hóa đơn",
   },
 }
@@ -93,8 +98,8 @@ export const DONG_MOT_PHIEU: Record<Exclude<LoaiPhieuXuat, "chi">, NguonDong> = 
   "tra-khach": { bang: "return_lines", cot: "return_id", chon: `id, return_id, created_at, unit_name, quantity, unit_price, line_total, is_exchange, note, reason, ${HANG}`, ten: "Dòng phiếu trả" },
   thu: { bang: "cash_receipt_lines", cot: "receipt_id", chon: CHON_DONG_THU, ten: "Dòng phiếu thu" },
   kho: { bang: "stock_entry_lines", cot: "entry_id", chon: `id, entry_id, created_at, unit_name, quantity, qty_in_base_uom, conversion_factor_snapshot, unit_cost, notes, batch:batches(batch_code, expires_at), ${HANG_NHUNG}`, ten: "Dòng phiếu kho" },
-  don: { bang: "sales_order_lines", cot: "order_id", chon: `id, order_id, created_at, unit_name, quantity, unit_price, line_discount, line_total, note, ${HANG}`, ten: "Dòng đơn hàng" },
-  "hoa-don": { bang: "sales_invoice_lines", cot: "invoice_id", chon: `id, invoice_id, sort_order, unit_name, quantity, unit_price, line_discount, line_total, is_exchange, note, ${HANG}`, ten: "Dòng hóa đơn" },
+  don: { bang: "sales_order_lines", cot: "order_id", chon: `id, order_id, created_at, unit_name, quantity, unit_price, line_discount, line_total, note, ${HANG}`, cotMoi: COT_PCT_DONG, ten: "Dòng đơn hàng" },
+  "hoa-don": { bang: "sales_invoice_lines", cot: "invoice_id", chon: `id, invoice_id, sort_order, unit_name, quantity, unit_price, line_discount, line_total, is_exchange, note, ${HANG}`, cotMoi: COT_PCT_DONG, ten: "Dòng hóa đơn" },
 }
 
 type R = Record<string, unknown>
@@ -149,6 +154,7 @@ const dongBan = (l: R): SalesInvoiceLine => ({
   quantity: so(l.quantity),
   unitPrice: so(l.unit_price),
   discount: so(l.line_discount),
+  ...ckPctCuaDongSo(l as unknown as DongPctDoc),
   lineTotal: so(l.line_total),
   note: (l.note as string | null) ?? null,
 })
@@ -198,6 +204,7 @@ async function mauCua(sb: SupabaseClient, loai: LoaiPhieuXuat, id: string, p: R,
           lines: lines.filter((l) => !l.is_exchange).map(dongBan),
           total: so(p.total),
           giamDon: p.subtotal == null ? 0 : giamCuaHoaDon(lines as never, p.subtotal as number),
+          giamDonPct: pctDonTuSo(p, lines as unknown as DongPctDoc[]),
           traHang: doiTra.credit,
           dongTra: doiTra.lines,
           ghiChu: [{ label: "Ghi chú hóa đơn", text: p.notes as string | null }],
@@ -240,6 +247,7 @@ async function mauCua(sb: SupabaseClient, loai: LoaiPhieuXuat, id: string, p: R,
           /* Tiền hàng = subtotal + vat (total đã trừ hàng trả rồi kẹp 0 — xem màn in đơn). */
           total: p.subtotal != null ? so(p.subtotal) + so(p.vat) : so(p.total),
           giamDon: p.subtotal == null ? 0 : giamCuaHoaDon(lines as never, p.subtotal as number),
+          giamDonPct: pctDonTuSo(p, lines as unknown as DongPctDoc[]),
           traHang: dongTra.reduce((s, l) => s + (l.credit || 0), 0),
           dongTra,
           chanTrai:
@@ -440,7 +448,9 @@ export async function xuatMotPhieu(
   o: { giaVon?: boolean } = {}
 ): Promise<MotPhieuXuat> {
   const c = CHON_MOT_PHIEU[loai]
-  const { data, error } = await supabase.from(c.bang).select(c.chon).eq("id", id).maybeSingle()
+  const { data, error } = await docKemCotMoi((moi) =>
+    supabase.from(c.bang).select(moi && c.cotMoi ? c.chon + c.cotMoi : c.chon).eq("id", id).maybeSingle()
+  )
   if (error) throw new Error(`Không đọc được ${c.ten}: ${error.message}`)
   if (!data) throw new Error(`Không tìm thấy ${c.ten}`)
   const p = data as unknown as R

@@ -8,14 +8,16 @@
  */
 
 import { discountAmount, lineGross, type DiscountInput } from "@/lib/pos/discount"
+import { vaDongCkPct, type CkPctDong } from "@/lib/pos/giam-pct"
 import { vatChungCuaDong } from "@/lib/pos/vat"
-import { kiemGiamGia, type UserDiscountRules } from "@/lib/pricing"
+import { kiemGiamGia, vuotTranGiam, type UserDiscountRules } from "@/lib/pricing"
 
 /* ⚠ Quy tắc SỐ dùng chung với POS (hàm thuần, không store) — `/sell` đọc qua
    đây, không import thẳng `@/lib/pos` (chốt tách store, tests/pos-cau-truc). */
 export { vatChungCuaDong, vatChungKeTiep } from "@/lib/pos/vat"
 export { switchUnit, unitLabel, lineGross, type DiscountInput } from "@/lib/pos/discount"
 export { giamCuaChungTu } from "@/lib/pos/invoice-discount"
+export { ckPctCuaDong, ckPctDung, ckPctTuSo, oGiamDonTuSo, pctDonDung, pctDonGhiSo, pctDonTuSo } from "@/lib/pos/giam-pct"
 
 export interface CartLine {
   productId: string
@@ -35,11 +37,17 @@ export interface CartLine {
    * mobile … thêm giảm giá từng dòng theo %, giá trị". Cùng quy tắc số với
    * POS (`@/lib/pos/discount`). Vắng = không giảm.
    *
-   * ⚠ KHÔNG CÓ CỘT RIÊNG DƯỚI SỔ. Như POS (`posLinesToCart`), khoản giảm quy
+   * ⚠ TIỀN KHÔNG CÓ CỘT RIÊNG DƯỚI SỔ. Như POS (`posLinesToCart`), khoản giảm quy
    *   về ĐƠN GIÁ lúc ghi (`netPriceOf`) — mọi phép tiền đọc giá ấy, đừng đọc
-   *   `price` trần.
+   *   `price` trần. Gõ theo % thì sổ nhớ thêm % để tờ in hiện lại (`toOrderLine`, mig 268).
    */
   discount?: DiscountInput
+  /**
+   * Khoản giảm theo % ĐI KÈM một dòng mà `price` / `discount` không nói ra: giỏ của POS (`posLinesToCart` đã quy khoản giảm
+   * về đơn giá), hoặc dòng nạp từ sổ phải để bằng tiền (`giaTruocGiamTuSo`). Chỉ để ghi lại cho tờ in; đơn giá đổi thì
+   * `toOrderLine` tự bỏ. Đổi giá / đơn vị / ô giảm giá ở màn thì `patchLine` xoá.
+   */
+  ckPct?: CkPctDong
   /**
    * Khoản giảm dòng (đồng) ĐÃ CÓ trên dòng đơn đang sửa, lúc nạp lên
    * (`line_discount` của sổ). Nhân viên không có quyền / có trần vẫn lưu được
@@ -83,23 +91,43 @@ export function netPriceOf(l: Pick<CartLine, "qty" | "price" | "discount">): num
  *
  * ⚠ Lệch < 1đ so với giá bảng (SL lẻ làm `line_discount` làm tròn) thì lấy đúng giá
  *   bảng — không thì dòng lệch 0,3đ dưới sàn lại bị coi là giá xấu.
+ *
+ * ⚠ DÒNG GÕ THEO % (mig 268, `ck`) thì mở lại đúng như lúc gõ: giá trước giảm + "5%" — trước đây mở lại thành số tiền, lưu một
+ *   cái là tờ in mất %. CHỈ khi dựng ra ĐÚNG đơn giá đã ghi và người mở tự giảm được mức ấy (`quyen`): NVBH không có quyền
+ *   giảm mà để ô ở % thì tăng số lượng là khoản giảm tự tăng → chặn lưu; để số tiền thì khoản NPP đã giảm đứng yên. Không để
+ *   được thì cặp % đi theo ở `ckPct`, lưu lại không đổi giá là tờ in vẫn "5%".
  */
 export function giaTruocGiamTuSo(r: {
   unitPrice: number
   lineDiscount: number | null | undefined
   qty: number
   listPrice: number
-}): { price: number; discount?: DiscountInput; giamGoc?: number } {
+  ck?: CkPctDong | null
+  quyen?: UserDiscountRules
+}): { price: number; discount?: DiscountInput; giamGoc?: number; ckPct?: CkPctDong } {
   const gia = Number(r.unitPrice) || 0
   const giam = Math.max(0, Math.round(Number(r.lineDiscount) || 0))
   const sl = Number(r.qty) || 0
-  if (giam <= 0 || !(sl > 0)) return { price: gia }
+  if (r.ck && sl > 0) {
+    const discount: DiscountInput = { value: r.ck.pct, unit: "pct" }
+    const hang = lineGross(sl, r.ck.gia)
+    const goc = discountAmount(discount, hang)
+    if (
+      netPriceOf({ qty: sl, price: r.ck.gia, discount }) === gia &&
+      !(r.quyen && vuotTranGiam(goc, hang, r.quyen))
+    ) {
+      return { price: r.ck.gia, discount, giamGoc: goc }
+    }
+  }
+  const giu = r.ck ? { ckPct: r.ck } : {}
+  if (giam <= 0 || !(sl > 0)) return { price: gia, ...giu }
   const truoc = gia + giam / sl
   const bang = Number(r.listPrice) || 0
   return {
     price: bang > 0 && Math.abs(truoc - bang) < 1 ? bang : truoc,
     discount: { value: giam, unit: "vnd" },
     giamGoc: giam,
+    ...giu,
   }
 }
 
@@ -206,7 +234,7 @@ export function patchLine(
 ): CartLine[] {
   if (index < 0 || index >= cart.length) return cart
   const next = [...cart]
-  next[index] = { ...next[index], ...patch }
+  next[index] = vaDongCkPct(next[index], patch)
   return next
 }
 

@@ -89,7 +89,8 @@ describe("Tờ hoá đơn có đủ ô như mẫu", () => {
    */
   it("có cột CK, và CK quy cùng thang với thành tiền", () => {
     expect(TPL).toContain(">CK</th>")
-    expect(TPL).toContain("{formatCurrency(l.ck)}")
+    // Gõ theo % thì in %, bằng tiền thì in tiền (chủ nhà 22/12/2026) — số thật: tests/in-hoa-don-chiet-khau.test.ts.
+    expect(TPL).toContain("{l.ckPct ? chuPct(l.ckPct.pct) : formatCurrency(l.ck)}")
     // ⚠ KHÔNG in `l.discount` thô — đó là số chưa quy đổi.
     expect(TPL).not.toContain("formatCurrency(l.discount)")
     expect(TPL).toContain("price: qty > 0 ? (amount + ck) / qty : Number(l.unitPrice || 0)")
@@ -254,12 +255,11 @@ describe("Những chỗ KHÔNG được làm mất", () => {
   it("ô Tổng tiền hàng in số đã quy đổi, không in tổng dòng thô", () => {
     const i = TPL.indexOf(">Tổng tiền hàng</td>")
     const row = TPL.slice(i, i + 400)
-    // ⚠ Chủ nhà 22/12/2026: ô này là tiền hàng TRƯỚC chiết khấu (`tienHang` = cột Thành tiền + cột CK, đã quy đổi);
-    //   "Tổng cộng" vẫn là `total`. Số thật: tests/in-hoa-don-chiet-khau.test.ts.
-    expect(row).toContain("{formatCurrency(tienHang)}")
+    // ⚠ Ô này là cột Thành tiền cộng lại (đã quy đổi, trước giảm giá cả đơn); "Tổng cộng" vẫn là `total`.
+    //   Số thật: tests/in-hoa-don-chiet-khau.test.ts.
+    expect(row).toContain("{formatCurrency(goodsTotal)}")
     expect(row).not.toContain("lineTotal")
     expect(TPL).toContain("const { rows, goodsTotal } = grossUpLines(lines, total, chietKhauHD)")
-    expect(TPL).toContain("const { tienHang, chietKhau } = tongTrenToIn(rows, goodsTotal, chietKhauHD)")
   })
 
   it("có chiết khấu hóa đơn: các dòng cộng ra tiền hàng, tiền hàng − chiết khấu = tổng cộng", async () => {

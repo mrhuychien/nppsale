@@ -1,6 +1,9 @@
 "use client"
 
-import { giamCuaChungTu } from "@/lib/sell/cart"
+import { giamCuaChungTu, oGiamDonTuSo, pctDonTuSo, tienGopOf, cartTotals } from "@/lib/sell/cart"
+import { userDiscountRulesFrom, vuotTranGiam } from "@/lib/pricing"
+import { COT_PCT_DAU, COT_PCT_DONG } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { ChevronLeft, TriangleAlert } from "lucide-react"
@@ -41,6 +44,8 @@ interface OrderHead {
   sales_user_id: string | null
   /** SAU giảm giá đơn (mig 183) — để suy ngược khoản giảm cả đơn. */
   subtotal?: number | null
+  /** % của khoản giảm ấy khi gõ theo % (mig 268). */
+  discount_pct?: number | null
 }
 
 export default function SellEditLoaderPage() {
@@ -69,13 +74,16 @@ export default function SellEditLoaderPage() {
     ;(async () => {
       const supabase = createClient()
       const [headRes, lineRes, retRes] = await Promise.all([
-        supabase
-          .from("sales_orders")
-          .select(
-            "id, order_code, status, customer_id, payment_terms, expected_delivery, notes, sales_user_id, subtotal"
-          )
-          .eq("id", id)
-          .maybeSingle(),
+        /* Chiết khấu gõ theo % (mig 268) đọc kèm — sổ chưa có cột thì đọc lại không có nó, ô giảm giá để bằng tiền. */
+        docKemCotMoi((moi) =>
+          supabase
+            .from("sales_orders")
+            .select(
+              `id, order_code, status, customer_id, payment_terms, expected_delivery, notes, sales_user_id, subtotal${moi ? COT_PCT_DAU : ""}`
+            )
+            .eq("id", id)
+            .maybeSingle()
+        ),
         /* ⚠ `vat_rate` là cột của mig 183 — máy chưa chạy thì đọc lại không có nó. */
         (async () => {
           const doc = (cot: string) =>
@@ -91,7 +99,7 @@ export default function SellEditLoaderPage() {
           /* ⚠ `line_discount` PHẢI ĐỌC — thiếu nó thì dòng có giảm giá nạp lại như
              một giá bị sửa xuống dưới giá bảng, nút lưu bị khoá (đội test 04/10/2026). */
           const COT = "product_id, unit_name, quantity, unit_price, line_discount, conversion_factor, note"
-          const r = await doc(`${COT}, vat_rate`)
+          const r = await docKemCotMoi((moi) => doc(`${COT}, vat_rate${moi ? COT_PCT_DONG : ""}`))
           return r.error ? doc(COT) : r
         })(),
         /**
@@ -157,7 +165,7 @@ export default function SellEditLoaderPage() {
       if (!headRes.data) {
         return setError("Không mở được đơn này — đơn không tồn tại hoặc bạn không có quyền xem.")
       }
-      setHead(headRes.data as OrderHead)
+      setHead(headRes.data as unknown as OrderHead)
       setLines((lineRes.data as unknown as OrderLineRow[]) ?? [])
     })()
     return () => {
@@ -177,7 +185,9 @@ export default function SellEditLoaderPage() {
      *   có cửa chặn nào. Nhường hẳn cho cửa chặn.
      */
     if (manDuRong()) return
-    const rows = orderLinesToCart(lines, products, customer?.group_id ?? null)
+    /* Giảm giá dòng / cả đơn gõ theo % thì mở lại đúng "5%" — khi người đang mở tự giảm được mức ấy. */
+    const quyen = userDiscountRulesFrom(user)
+    const rows = orderLinesToCart(lines, products, customer?.group_id ?? null, quyen)
 
     // ⚠ Mặt hàng không còn trong danh mục thì KHÔNG có giá gốc để đối
     // chiếu — nhãn "Giá sửa" và chốt giá sàn im lặng bỏ qua dòng đó. Nói
@@ -195,6 +205,11 @@ export default function SellEditLoaderPage() {
       lines.map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
       head.subtotal
     )
+    const gop = tienGopOf(rows)
+    const giamDon = oGiamDonTuSo({
+      giam: giamDonDaLuu, pct: pctDonTuSo(head, lines), nen: gop, tran: cartTotals(rows).subtotal,
+      duocGo: !vuotTranGiam(giamDonDaLuu, gop, quyen),
+    })
     cart.loadForEdit({
       cart: rows,
       customerId: head.customer_id,
@@ -218,8 +233,9 @@ export default function SellEditLoaderPage() {
       sellerId: head.sales_user_id ?? "",
       /* ⚠ GIẢM GIÁ ĐƠN ĐÃ LƯU phải nạp lại — không thì sửa đơn rồi lưu là mất
          khoản giảm, khách bị ghi nợ cao hơn. Suy từ Σ(SL × giá) − subtotal. */
-      docDiscount: { value: giamDonDaLuu, unit: "vnd" },
+      docDiscount: giamDon.o,
       docDiscountGoc: giamDonDaLuu,
+      docDiscountPctGoc: giamDon.giu,
       editing: {
         orderId: head.id,
         orderCode: head.order_code,
@@ -229,7 +245,7 @@ export default function SellEditLoaderPage() {
       },
     })
     router.replace("/sell/cart")
-  }, [head, lines, heldReturn, products, customerById, cart, router])
+  }, [head, lines, heldReturn, products, customerById, cart, router, user])
 
   const editCtx = user && head
     ? {

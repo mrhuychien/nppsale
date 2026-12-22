@@ -13,9 +13,9 @@ describe("4. sửa hoá đơn giữ ngày / điều khoản / giảm giá của 
     expect(m).toContain("p := public._mac_dinh_lap_lai(p_invoice_id, p);")
   })
   it("màn biết giảm giá gửi số kể cả 0; không biết thì không gửi", () => {
-    expect(giamGiaDonPayload(0)).toEqual({ discount: 0 })
-    expect(giamGiaDonPayload(50000.4)).toEqual({ discount: 50000 })
-    expect(giamGiaDonPayload(-5)).toEqual({ discount: 0 })
+    expect(giamGiaDonPayload(0)).toEqual({ discount: 0, discount_pct: null })
+    expect(giamGiaDonPayload(50000.4)).toEqual({ discount: 50000, discount_pct: null })
+    expect(giamGiaDonPayload(-5)).toEqual({ discount: 0, discount_pct: null })
     expect(giamGiaDonPayload(undefined)).toEqual({})
   })
   it("POS mặc định ngày tờ gốc", () => {

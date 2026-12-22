@@ -48,6 +48,10 @@ import {
   rowsOverOrdered, searchAddable, rowToCartLine, patchRowFromCart,
   type EditorRow, type ReissueSeedLine,
 } from "@/lib/orders/invoice-editor"
+import {
+  docDonGiamGia, ganCkPct, giamCaDon, giamDonGui, giamDonMang, KHONG_GIAM_DON, type GiamDonMang,
+} from "@/lib/orders/giam-gia-don"
+import { chuPct } from "@/lib/pos/giam-pct"
 import { sellableUnits, unitPriceFor, type PricedProduct } from "@/lib/sell/pricing"
 import { ProductPicker, PICKER_PEEK } from "@/components/ui/product-picker"
 import { LineEditSheet, Stepper } from "@/components/sell/line-edit-sheet"
@@ -95,7 +99,8 @@ interface Props {
   orderCode: string
   /** Nhóm giá của khách trên đơn — quyết định giá của mã thêm tay. */
   priceGroupId: string | null
-  reissueOf?: { invoiceId: string; invoiceCode: string; lines: ReissueSeedLine[] } | null
+  /** Tờ đang sửa. `giam` = giảm giá cả đơn tờ ấy đang mang (số tiền + % đã gõ) — `giamCaTo`. */
+  reissueOf?: { invoiceId: string; invoiceCode: string; lines: ReissueSeedLine[]; giam: { tien: number; pct: number | null } } | null
   priceWarnPct?: number
   /** Nơi quay về khi huỷ hoặc xong. */
   backHref: string
@@ -126,6 +131,14 @@ export function InvoiceEditor({
   const [choLau, setChoLau] = useState(false)
   const [kiemLai, setKiemLai] = useState(false)
   const [rows, setRows] = useState<EditorRow[]>([])
+  /**
+   * GIẢM GIÁ CẢ ĐƠN đi theo tờ này (22/12/2026). Màn điện thoại không có ô sửa: gõ theo % thì tính lại theo hàng đang xuất, gõ
+   * bằng tiền thì giữ số tiền.
+   *
+   * ⚠ TRƯỚC ĐÂY MÀN NÀY KHÔNG BIẾT GIẢM GIÁ ĐƠN: xuất trên điện thoại là khoản giảm rơi mất, khách bị ghi nợ cao hơn đơn đã
+   *   chốt; Sửa HĐ thì "Tổng cộng" trên màn cao hơn số ghi sổ đúng bằng khoản giảm.
+   */
+  const [giamDon, setGiamDon] = useState<GiamDonMang>(KHONG_GIAM_DON)
   const [notes, setNotes] = useState("")
   /**
    * Ghi chú chung của ĐƠN — để NPP duyệt trước khi xuất (chủ nhà chốt
@@ -232,10 +245,14 @@ export function InvoiceEditor({
     let cancelled = false
     setLoading(true)
     setLoadError(null)
-    loadInvoiceableLines(supabase, orderId)
-      .then((lines) => {
+    /* Xuất mới: giảm giá của đơn đọc cùng đợt. Đọc hỏng thì BÁO, không mở màn mà bỏ khoản giảm (tiền khách nợ). */
+    Promise.all([loadInvoiceableLines(supabase, orderId), reissueOf ? null : docDonGiamGia(supabase, orderId)])
+      .then(([lines, don]) => {
         if (cancelled) return
-        setRows(reissueOf ? seedForReissue(lines, reissueOf.lines) : seedForNew(lines))
+        const ds = don ? ganCkPct(lines, don) : lines
+        const mo = reissueOf ? seedForReissue(ds, reissueOf.lines) : seedForNew(ds)
+        setRows(mo)
+        setGiamDon(giamDonMang(reissueOf ? reissueOf.giam : giamCaDon(ds, don), toDraft(mo)))
       })
       .catch((e) => {
         if (!cancelled) setLoadError(errorMessage(e))
@@ -402,7 +419,8 @@ export function InvoiceEditor({
   }, [])
 
   const draft = useMemo(() => toDraft(rows), [rows])
-  const totals = useMemo(() => invoiceTotals(draft), [draft])
+  const giam = useMemo(() => giamDonGui(giamDon, draft), [giamDon, draft])
+  const totals = useMemo(() => invoiceTotals(draft, giam.discount), [draft, giam.discount])
   const picked = rows.filter((r) => r.qty > 0)
 
   const onScreen = useMemo(() => new Set(rows.map((r) => r.productId)), [rows])
@@ -580,7 +598,7 @@ export function InvoiceEditor({
     try {
       const r: PostInvoiceResult = reissueOf
         ? await reissueInvoice(supabase, reissueOf.invoiceId, {
-            lines: draft, notes: notes.trim() || null,
+            lines: draft, notes: notes.trim() || null, ...giam,
             /* ⚠ ĐI CÙNG MỘT GIAO DỊCH — xem `return_edits`, mig 149. */
             returnEdits: returnEdits,
             traDaNhap: phieuDaNhap.length > 0 ? cheDoTra : null,
@@ -591,7 +609,7 @@ export function InvoiceEditor({
             })),
           })
         : await postInvoice(supabase, {
-            orderId, lines: draft, notes: notes.trim() || null,
+            orderId, lines: draft, notes: notes.trim() || null, ...giam,
             /* ⚠ XUẤT HÀNG LẦN ĐẦU CŨNG THÊM ĐƯỢC — xem mig 152. */
             returnAdds: retAdds.map((a) => ({
               productId: a.productId, unitName: a.unit, quantity: a.qty,
@@ -1219,8 +1237,16 @@ export function InvoiceEditor({
             <dl className="self-end space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Tiền hàng</dt>
-                <dd className="tabular-nums">{formatCurrency(totals.subtotal)}</dd>
+                <dd className="tabular-nums">{formatCurrency(totals.goods)}</dd>
               </div>
+              {totals.discount > 0 && (
+                <div className="flex justify-between" data-testid="giam-gia-don">
+                  <dt className="text-muted-foreground">
+                    Giảm giá đơn{giam.discountPct ? ` (${chuPct(giam.discountPct)})` : ""}
+                  </dt>
+                  <dd className="tabular-nums">−{formatCurrency(totals.discount)}</dd>
+                </div>
+              )}
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Thuế GTGT</dt>
                 <dd className="tabular-nums">{formatCurrency(totals.vat)}</dd>

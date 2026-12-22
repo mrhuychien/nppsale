@@ -38,6 +38,9 @@ import { ngayChungTu } from "@/lib/printing/doc-stamp"
 import { luuYTrenTo } from "@/lib/printing/luu-y-in"
 import { ORDER_STATUS_MAP } from "@/lib/constants"
 import { giamCuaHoaDon } from "@/lib/pos/invoice-discount"
+import { pctDonTuSo } from "@/lib/pos/giam-pct"
+import { COT_PCT_DAU, COT_PCT_DONG, ckPctCuaDongSo } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 
 interface OrderRow {
   id: string
@@ -48,6 +51,8 @@ interface OrderRow {
   total: number
   /** SAU giảm giá đơn, CHƯA trừ hàng trả — tiền hàng thật của đơn. */
   subtotal?: number | null
+  /** % của giảm giá cả đơn khi gõ theo % (mig 268). */
+  discount_pct?: number | null
   vat?: number | null
   created_at: string | null
   notes: string | null
@@ -70,6 +75,9 @@ interface LineRow {
   quantity: number
   unit_price: number
   line_discount: number
+  /** Chiết khấu dòng gõ theo % + đơn giá trước giảm (mig 268) — vắng = giảm bằng tiền. */
+  discount_pct?: number | null
+  gross_unit_price?: number | null
   line_total: number
   /** Ghi chú riêng của dòng hàng (`sales_order_lines.note`). */
   note?: string | null
@@ -106,19 +114,26 @@ export default function OrderPrintPage() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     const [ordRes, lineRes, retRes] = await Promise.all([
-      supabase
-        .from("sales_orders")
-        .select(
-          "id, org_id, order_code, order_date, status, subtotal, vat, total, created_at, notes, " +
-            "customer:customers(store_name, billing_name, billing_address, address, ward, district, province, phone), " +
-            "sales_user:users!sales_orders_sales_user_id_fkey(full_name, phone)"
-        )
-        .eq("id", id)
-        .maybeSingle(),
-      supabase
-        .from("sales_order_lines")
-        .select("id, unit_name, quantity, unit_price, line_discount, line_total, note, product:products(name, sku)")
-        .eq("order_id", id),
+      docKemCotMoi((moi) =>
+        supabase
+          .from("sales_orders")
+          .select(
+            "id, org_id, order_code, order_date, status, subtotal, vat, total, created_at, notes, " +
+              "customer:customers(store_name, billing_name, billing_address, address, ward, district, province, phone), " +
+              "sales_user:users!sales_orders_sales_user_id_fkey(full_name, phone)" +
+              (moi ? COT_PCT_DAU : "")
+          )
+          .eq("id", id)
+          .maybeSingle()
+      ),
+      docKemCotMoi((moi) =>
+        supabase
+          .from("sales_order_lines")
+          .select(
+            `id, unit_name, quantity, unit_price, line_discount, line_total, note, product:products(name, sku)${moi ? COT_PCT_DONG : ""}`
+          )
+          .eq("order_id", id)
+      ),
       /**
        * Phiếu đổi / trả kèm đơn.
        *
@@ -197,6 +212,7 @@ export default function OrderPrintPage() {
     quantity: Number(l.quantity) || 0,
     unitPrice: Number(l.unit_price) || 0,
     discount: Number(l.line_discount) || 0,
+    ...ckPctCuaDongSo(l),
     lineTotal: Number(l.line_total) || 0,
     note: l.note ?? null,
   }))
@@ -275,6 +291,7 @@ export default function OrderPrintPage() {
           notes={[]}
           total={tienHang}
           invoiceDiscount={giamDon}
+          invoiceDiscountPct={pctDonTuSo(order, lines)}
           returnCredit={traHang}
           returnLines={printReturnLines}
           /**

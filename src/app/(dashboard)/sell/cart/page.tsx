@@ -9,7 +9,7 @@ import { SellBottomBar } from "@/components/sell/bottom-bar"
 import { useSellData } from "@/hooks/use-sell-data"
 import { LineEditSheet, Stepper } from "@/components/sell/line-edit-sheet"
 import {
-  kiemQuyenGiamGia, lineDiscountAmountOf, netPriceOf, priceViolation, switchUnit, tienGopOf, vatChungCuaDong,
+  kiemQuyenGiamGia, lineDiscountAmountOf, netPriceOf, pctDonGhiSo, priceViolation, switchUnit, tienGopOf, vatChungCuaDong,
   type DiscountInput,
 } from "@/lib/sell/cart"
 import { GIAM_TOI_DA_GIA_TRA_PCT, returnPriceViolation } from "@/lib/sell/returns"
@@ -382,6 +382,11 @@ export default function SellCartPage() {
            trong `ctx`, để đơn xếp hàng lúc mất mạng vẫn giữ đúng người
            đứng tên khi mạng về — xem `OfflineOrderPayload`. */
         salesUserId: nguoiDungTen,
+        /* Giảm giá đơn gõ theo % → tờ in hiện "5%" (mig 268). */
+        docDiscountPct: pctDonGhiSo(cart.docDiscount, cart.totals.docDiscount, {
+          tien: cart.docDiscountGoc ?? 0,
+          pct: cart.docDiscountPctGoc ?? null,
+        }),
       })
 
       // Ngữ cảnh quy tắc chỉ cần khi THẬT SỰ gửi đi và đang có mạng.

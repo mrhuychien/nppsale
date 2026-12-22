@@ -7,15 +7,17 @@
  * (chưa có tờ in riêng) dựng theo cùng khuôn ấy.
  *
  * Ở đây chỉ có phần THUẦN (dữ liệu → ô); đọc sổ ở `./mot-phieu.ts`, ghi tệp ở `./xlsx-dinh-dang.ts`.
- * ⚠ Số là SỐ (âm là âm), không phải chuỗi "−250.000" — Excel còn cộng / lọc được.
+ * ⚠ Số là SỐ (âm là âm), không phải chuỗi "−250.000" — Excel còn cộng / lọc được. Chiết khấu gõ theo % thì là chữ "5%"
+ *   như tờ in (chủ nhà 22/12/2026).
  */
 import { bangChuCoAm } from "@/lib/utils/number-to-vn-words"
 import { dateVN, longDateVN, stampVN } from "@/lib/printing/doc-stamp"
 import {
-  grossUpLines, noteBlocksOf, tongTrenToIn, type SalesInvoiceLine, type SalesInvoiceReturnLine,
+  grossUpLines, noteBlocksOf, type SalesInvoiceLine, type SalesInvoiceReturnLine,
 } from "@/components/printing/sales-invoice"
 import { soAm, type ReturnSlipLine } from "@/components/printing/return-slip"
 import { netDueOnInvoice } from "@/lib/orders/invoice-credit"
+import { chuPct } from "@/lib/pos/giam-pct"
 import { tachNhanLuuY } from "@/lib/printing/luu-y-in"
 import type { DoanChu, KieuO, OXlsx, SheetDinhDang } from "./xlsx-dinh-dang"
 
@@ -247,6 +249,8 @@ export interface MauBanHang {
   lines: SalesInvoiceLine[]
   total: number
   giamDon?: number
+  /** % của `giamDon` khi gõ theo % — như `invoiceDiscountPct` của tờ in. */
+  giamDonPct?: number | null
   traHang?: number
   dongTra?: SalesInvoiceReturnLine[]
   ghiChu?: { label: string; text: string | null | undefined }[]
@@ -254,14 +258,13 @@ export interface MauBanHang {
 }
 
 /**
- * Y như `SalesInvoice` (components/printing/sales-invoice.tsx): cùng `grossUpLines`, cùng ba dòng tổng (`tongTrenToIn` —
- * tiền hàng TRƯỚC chiết khấu, chiết khấu = CK dòng + giảm đơn; chủ nhà 22/12/2026).
+ * Y như `SalesInvoice` (components/printing/sales-invoice.tsx): cùng `grossUpLines`, cùng ba dòng tổng — CK dòng ở cột CK,
+ * giảm giá cả đơn ở dòng "Chiết khấu hóa đơn", gõ theo % thì hiện % (chủ nhà 22/12/2026).
  */
 export function mauBanHang(p: MauBanHang): MauIn {
   const ck = Math.max(0, Math.round(Number(p.giamDon) || 0))
   const tra = Number(p.traHang) || 0
   const { rows, goodsTotal } = grossUpLines(p.lines, p.total, ck)
-  const { tienHang, chietKhau } = tongTrenToIn(rows, goodsTotal, ck)
   const sl = p.lines.reduce((s, l) => s + Number(l.quantity || 0), 0)
   const conPhaiThu = netDueOnInvoice(p.total, tra)
   const dong: OMau[][] = []
@@ -273,7 +276,7 @@ export function mauBanHang(p: MauBanHang): MauIn {
       { v: l.unitName },
       { v: l.quantity },
       { v: Math.round(l.price) },
-      { v: l.ck },
+      { v: l.ckPct ? chuPct(l.ckPct.pct) : l.ck },
       { v: l.amount },
     ])
   )
@@ -289,8 +292,8 @@ export function mauBanHang(p: MauBanHang): MauIn {
       { v: l.isExchange ? "không trừ" : -Math.round(l.credit) },
     ])
   )
-  dong.push([{ v: "Tổng tiền hàng", gop: 3, canh: "giua", dam: true }, { v: sl, dam: true }, { v: null }, { v: null }, { v: tienHang, dam: true }])
-  dong.push([{ v: "Chiết khấu hóa đơn ( )", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: chietKhau > 0 ? -chietKhau : 0, dam: true }])
+  dong.push([{ v: "Tổng tiền hàng", gop: 3, canh: "giua", dam: true }, { v: sl, dam: true }, { v: null }, { v: null }, { v: goodsTotal, dam: true }])
+  dong.push([{ v: "Chiết khấu hóa đơn ( )", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: ck <= 0 ? 0 : p.giamDonPct ? chuPct(p.giamDonPct) : -ck, dam: true }])
   dong.push([{ v: "Tổng cộng", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: Math.round(p.total), dam: true }])
   if (tra > 0) {
     dong.push([{ v: "Trừ hàng trả", gop: 6, canh: "giua" }, { v: -Math.round(tra) }])

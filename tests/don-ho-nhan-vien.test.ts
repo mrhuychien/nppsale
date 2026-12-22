@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
+import { gioTuBanLuu } from "@/hooks/use-sell-cart"
 
 /**
  * NPP LẬP ĐƠN GIÚP NHÂN VIÊN.
@@ -240,12 +241,10 @@ describe("lựa chọn nhân viên sống sót qua việc đi sang màn khác", 
    *   đang đứng đơn, không được lấy rỗng.
    */
   it("bản lưu cũ thiếu khoá thì lấy lại tên đang đứng đơn", () => {
-    const i = HOOK.indexOf("sellerId:")
-    const khoi = HOOK.slice(HOOK.indexOf("const raw = localStorage.getItem"))
-    expect(i, "giỏ không đọc lại tên người đứng đơn từ bộ nhớ máy").toBeGreaterThan(-1)
-    expect(khoi, "thiếu khoá thì lấy rỗng — đơn của nhân viên sẽ đổi chủ").toMatch(
-      /sellerId:\s*[\s\S]{0,120}?editing\??\.\s*salesUserId/
-    )
+    const editing = { orderId: "o1", orderCode: "DH-1", status: "draft" as const, salesUserId: "nvA" }
+    expect(gioTuBanLuu({ editing }).sellerId, "thiếu khoá thì lấy rỗng — đơn của nhân viên sẽ đổi chủ").toBe("nvA")
+    expect(gioTuBanLuu({ editing, sellerId: "" }).sellerId, "đã chọn “chính người đang lập” thì giữ").toBe("")
+    expect(HOOK, "giỏ không đọc lại từ bộ nhớ máy").toContain("setState(gioTuBanLuu(JSON.parse(raw) as Partial<SellCartState>))")
   })
 })
 

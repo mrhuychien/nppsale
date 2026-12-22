@@ -17,6 +17,8 @@ import { conversionFor, unitPriceFor, type PricedProduct } from "@/lib/sell/pric
 import { timXepHang } from "@/lib/search"
 import type { CartLine } from "@/lib/sell/cart"
 import { discountAmount, lineGross, type DiscountInput } from "@/lib/pos/discount"
+import { ckPctCuaDong, ckPctDung, type CkPctDong } from "@/lib/pos/giam-pct"
+import { vuotTranGiam, type UserDiscountRules } from "@/lib/pricing"
 
 /** Dòng của hóa đơn ĐANG SỬA, do trang gọi truyền vào. */
 export interface ReissueSeedLine {
@@ -32,6 +34,8 @@ export interface ReissueSeedLine {
   productName: string
   sku: string | null
   note: string | null
+  /** Giảm giá dòng gõ theo % của tờ cũ (mig 268) — vắng = giảm bằng tiền. */
+  ckPct?: CkPctDong
 }
 
 export interface EditorRow extends InvoiceableLine {
@@ -132,6 +136,7 @@ export function seedForReissue(
       unitPrice: sd.unitPrice,
       listPrice: info?.listPrice ?? 0,
       lineDiscount: sd.lineDiscount,
+      ...(sd.ckPct ? { ckPct: sd.ckPct } : {}),
       vatRate: sd.vatRate,
       availableBase: info?.availableBase ?? 0,
       isExchange: sd.isExchange,
@@ -211,24 +216,44 @@ export function withStock(rows: EditorRow[], key: string, availableBase: number)
  *
  * ⚠ CHIẾT KHẤU CHỈ ĐỂ GHI NHỚ, và nó là số tiền của CẢ DÒNG — giữ nguyên
  * số của đơn thì dòng xuất một nửa mang khoản giảm của cả đơn. Tính lại
- * theo tỉ lệ phần đang xuất.
+ * theo tỉ lệ phần đang xuất. Gõ theo % ở đơn thì cặp % đi theo (mig 268) —
+ * chừng nào đơn giá còn đúng là giá trước giảm trừ x%.
  */
 export function toDraft(rows: EditorRow[]): InvoiceDraftLine[] {
-  return rows.map((r) => ({
-    orderLineId: r.orderLineId,
-    productId: r.productId,
-    unitName: r.unitName,
-    conversionFactor: r.conversionFactor,
-    quantity: r.qty,
-    unitPrice: r.price,
-    lineDiscount:
-      r.discountBase > 0 && r.lineDiscount > 0
-        ? Math.round((r.lineDiscount * r.qty) / r.discountBase)
-        : 0,
-    vatRate: r.vatRate,
-    isExchange: r.isExchange,
-    note: r.note,
-  }))
+  return rows.map((r) => {
+    const ck = r.ckPct ? ckPctDung({ ...r.ckPct, net: r.price, qty: r.qty }) : null
+    return {
+      orderLineId: r.orderLineId,
+      productId: r.productId,
+      unitName: r.unitName,
+      conversionFactor: r.conversionFactor,
+      quantity: r.qty,
+      unitPrice: r.price,
+      lineDiscount:
+        r.discountBase > 0 && r.lineDiscount > 0
+          ? Math.round((r.lineDiscount * r.qty) / r.discountBase)
+          : 0,
+      vatRate: r.vatRate,
+      isExchange: r.isExchange,
+      note: r.note,
+      ...(ck ? { ckPct: ck } : {}),
+    }
+  })
+}
+
+/**
+ * GÕ LẠI ĐƠN GIÁ / ĐỔI ĐƠN VỊ của một dòng → khoản giảm mang từ đơn (số tiền ghi nhớ + %) hết nghĩa.
+ *
+ * ⚠ GIÁ VỪA GÕ LÀ GIÁ CHỐT. Giữ khoản giảm cũ thì tờ in cộng nó vào đơn giá: đơn bán 20.000 giảm 5%, người xuất gõ lại giá
+ *   18.000 mà tờ in ra "Đ.giá 19.000, CK 1.000" — không ai gõ hai con số ấy. Đổi hộp → thùng cũng vậy.
+ */
+export function doiGiaDong<T extends EditorRow>(r: T, p: Partial<EditorRow>): T {
+  const moi: T = { ...r, ...p }
+  const doi = (p.price !== undefined && p.price !== r.price) || (p.unitName !== undefined && p.unitName !== r.unitName)
+  if (!doi) return moi
+  delete moi.ckPct
+  moi.lineDiscount = 0
+  return moi
 }
 
 /**
@@ -238,6 +263,9 @@ export function toDraft(rows: EditorRow[]): InvoiceDraftLine[] {
  *   có ô "Giảm giá" từng dòng (đồng / %). Cùng cách màn đơn lưu
  *   (`posLinesToCart`): QUY KHOẢN GIẢM VỀ ĐƠN GIÁ, vì `line_total` máy chủ
  *   tính là SL × giá; khoản giảm cộng thêm vào `lineDiscount` để còn dấu vết.
+ *
+ * ⚠ GÕ THEO % THÌ NHỚ % (mig 268) — trừ khi dòng ĐÃ mang khoản giảm của đơn: giảm chồng lên giảm không còn là một con số %
+ *   nào người bán đã gõ, tờ in hiện tổng số tiền.
  */
 export function toDraftCoGiam(
   rows: EditorRow[],
@@ -250,12 +278,44 @@ export function toDraftCoGiam(
     const g = lineGross(r.qty, r.price)
     const d = discountAmount(d0, g)
     if (d <= 0) return nen[i]
+    const { ckPct: cuaDon, ...dong } = nen[i]
+    const net = Math.round((g - d) / r.qty)
+    const ck = cuaDon || dong.lineDiscount > 0 ? null : ckPctCuaDong({ price: r.price, qty: r.qty, net, discount: d0 })
     return {
-      ...nen[i],
-      unitPrice: Math.round((g - d) / r.qty),
-      lineDiscount: nen[i].lineDiscount + d,
+      ...dong,
+      unitPrice: net,
+      lineDiscount: dong.lineDiscount + d,
+      ...(ck ? { ckPct: ck } : {}),
     }
   })
+}
+
+/**
+ * MỞ LẠI DÒNG GIẢM THEO % ĐÚNG NHƯ LÚC GÕ ở màn POS Xuất hàng / Sửa HĐ: đơn giá TRƯỚC giảm + "5%" ở ô Giảm giá.
+ *
+ * ⚠ CHỦ NHÀ 22/12/2026: "nếu bằng % thì thể hiện %". Để dòng ở giá đã trừ với ô Giảm giá trống thì sửa 5% thành 7% là gõ 7%
+ *   CHỒNG lên 5%: sai số tiền muốn giảm, và tờ in không còn con số % nào đúng.
+ * ⚠ Chỉ khi dựng ra ĐÚNG đơn giá của đơn / tờ cũ và người mở tự giảm được mức ấy; không thì giữ giá đã trừ, cặp % đi theo dòng
+ *   (`ckPct`) nên tờ in vẫn là "5%". Khoản giảm bằng TIỀN thì để nguyên trong đơn giá như trước: xuất một phần là khoản giảm
+ *   chia theo số lượng, dựng thành số tiền cố định là đổi tiền của tờ.
+ */
+export function moGiamPct(
+  rows: readonly EditorRow[],
+  quyen: UserDiscountRules
+): { rows: EditorRow[]; giam: Record<string, DiscountInput> } {
+  const giam: Record<string, DiscountInput> = {}
+  const ra = rows.map((r) => {
+    if (!r.ckPct || r.isExchange || !(r.qty > 0)) return r
+    const d: DiscountInput = { value: r.ckPct.pct, unit: "pct" }
+    const hang = lineGross(r.qty, r.ckPct.gia)
+    const tien = discountAmount(d, hang)
+    if (Math.round((hang - tien) / r.qty) !== r.price || vuotTranGiam(tien, hang, quyen)) return r
+    giam[r.key] = d
+    /* Khoản giảm nay nằm ở ô Giảm giá (`toDraftCoGiam` tính lại) — để cả hai chỗ là đếm hai lần. */
+    const { ckPct, ...con } = r
+    return { ...con, price: ckPct.gia, lineDiscount: 0 }
+  })
+  return { rows: ra, giam }
 }
 
 /**
@@ -358,15 +418,15 @@ export function rowToCartLine(r: EditorRow): CartLine {
  * sai đúng bằng tỉ lệ quy đổi — 1 thùng trừ 1 hộp.
  */
 export function patchRowFromCart(r: EditorRow, patch: Partial<CartLine>): EditorRow {
-  const next: EditorRow = { ...r }
+  /* Giá / đơn vị đi qua `doiGiaDong`: đổi thật thì khoản giảm mang từ đơn bỏ theo. */
+  const next: EditorRow = doiGiaDong(r, {
+    ...(patch.price !== undefined ? { price: Math.max(0, patch.price) } : {}),
+    ...(patch.unit !== undefined ? { unitName: patch.unit } : {}),
+  })
   if (patch.qty !== undefined) next.qty = Math.max(0, patch.qty)
-  if (patch.price !== undefined) next.price = Math.max(0, patch.price)
   if (patch.vatRate !== undefined) next.vatRate = patch.vatRate
   if (patch.note !== undefined) next.note = patch.note || null
-  if (patch.unit !== undefined) {
-    next.unitName = patch.unit
-    if (patch.conversion !== undefined) next.conversionFactor = patch.conversion
-  }
+  if (patch.unit !== undefined && patch.conversion !== undefined) next.conversionFactor = patch.conversion
   return next
 }
 

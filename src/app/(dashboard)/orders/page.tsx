@@ -65,6 +65,8 @@ import {
   kiemLaiSauLoiXuat,
   DA_KIEM_LAI_CHUA_THAY,
 } from "@/lib/orders/post-invoice"
+import { seedForNew, toDraft } from "@/lib/orders/invoice-editor"
+import { docDonGiamGia, ganCkPct, giamCaDon, giamDonGui, giamDonMang } from "@/lib/orders/giam-gia-don"
 import { fetchAllForAggregate } from "@/lib/supabase/aggregate"
 import { NHOM_TUYEN, docDemTheoTuyen, docTongGop, gopMayChu } from "@/lib/list/tong-may-chu"
 import { XuatExcelButton, type KetQuaXuat } from "@/components/ui/xuat-excel-button"
@@ -1041,23 +1043,15 @@ export default function OrdersPage() {
            *   đơn đã xuất một phần ở máy khác thì dựng lại từ state là
            *   xuất chồng lên phần đã giao.
            */
-          const lines = await loadInvoiceableLines(supabase, id)
+          /* ⚠ GIẢM GIÁ CẢ ĐƠN PHẢI ĐI THEO (22/12/2026): không gửi `discount` là máy chủ hiểu 0 — khách bị ghi nợ cao hơn đơn
+             đã chốt, tờ in "Chiết khấu hóa đơn" ra 0. Đọc giảm giá hỏng thì đơn ấy báo hỏng, KHÔNG xuất mà bỏ khoản giảm. */
+          const [dong, don] = await Promise.all([loadInvoiceableLines(supabase, id), docDonGiamGia(supabase, id)])
+          const ds = ganCkPct(dong, don)
+          const lines = toDraft(seedForNew(ds.filter((l) => l.remainingQty > 0)))
           const r = await postInvoice(supabase, {
             orderId: id,
-            lines: lines
-              .filter((l) => l.remainingQty > 0)
-              .map((l) => ({
-                orderLineId: l.orderLineId,
-                productId: l.productId,
-                unitName: l.unitName,
-                conversionFactor: l.conversionFactor,
-                quantity: l.remainingQty,
-                unitPrice: l.unitPrice,
-                lineDiscount: l.lineDiscount,
-                vatRate: l.vatRate,
-                isExchange: l.isExchange,
-                note: l.note,
-              })),
+            lines,
+            ...giamDonGui(giamDonMang(giamCaDon(ds, don), lines), lines),
           })
           ok += 1
           doneIds.push(id)

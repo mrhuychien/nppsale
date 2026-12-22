@@ -13,6 +13,9 @@
  */
 
 import { giamCuaHoaDon } from "@/lib/pos/invoice-discount"
+import { pctDonTuSo } from "@/lib/pos/giam-pct"
+import { COT_PCT_DAU, COT_PCT_DONG, ckPctCuaDongSo } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
@@ -37,6 +40,8 @@ interface InvoiceRow {
   total: number
   /** SAU giảm giá đơn (mig 183) — để in dòng "Chiết khấu hóa đơn". */
   subtotal?: number | null
+  /** % của giảm giá cả đơn khi gõ theo % (mig 268). */
+  discount_pct?: number | null
   created_at: string | null
   order_id: string
   /** Ghi chú nhập lúc xuất hàng. */
@@ -69,6 +74,9 @@ interface LineRow {
   quantity: number
   unit_price: number
   line_discount: number
+  /** Chiết khấu dòng gõ theo % + đơn giá trước giảm (mig 268) — vắng = giảm bằng tiền. */
+  discount_pct?: number | null
+  gross_unit_price?: number | null
   line_total: number
   is_exchange?: boolean | null
   /** Ghi chú riêng của dòng hàng (`sales_invoice_lines.note`). */
@@ -90,18 +98,24 @@ export default function SalesInvoicePrintPage() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     const [invRes, lineRes, retRes] = await Promise.all([
-      supabase
-        .from("sales_invoices")
-        .select(
-          "id, org_id, invoice_code, invoice_date, status, subtotal, total, created_at, notes, order_id, customer:customers(store_name, billing_name, billing_address, address, ward, district, province, phone), sales_user:users!sales_invoices_sales_user_id_fkey(full_name, phone), order:sales_orders(order_code, notes)"
-        )
-        .eq("id", id)
-        .maybeSingle(),
-      supabase
-        .from("sales_invoice_lines")
-        .select("id, unit_name, quantity, unit_price, line_discount, line_total, is_exchange, note, product:products(name, sku)")
-        .eq("invoice_id", id)
-        .order("sort_order", { ascending: true }),
+      docKemCotMoi((moi) =>
+        supabase
+          .from("sales_invoices")
+          .select(
+            `id, org_id, invoice_code, invoice_date, status, subtotal, total, created_at, notes, order_id, customer:customers(store_name, billing_name, billing_address, address, ward, district, province, phone), sales_user:users!sales_invoices_sales_user_id_fkey(full_name, phone), order:sales_orders(order_code, notes)${moi ? COT_PCT_DAU : ""}`
+          )
+          .eq("id", id)
+          .maybeSingle()
+      ),
+      docKemCotMoi((moi) =>
+        supabase
+          .from("sales_invoice_lines")
+          .select(
+            `id, unit_name, quantity, unit_price, line_discount, line_total, is_exchange, note, product:products(name, sku)${moi ? COT_PCT_DONG : ""}`
+          )
+          .eq("invoice_id", id)
+          .order("sort_order", { ascending: true })
+      ),
       supabase
         .from("returns")
         .select(
@@ -204,6 +218,7 @@ export default function SalesInvoicePrintPage() {
     quantity: Number(l.quantity) || 0,
     unitPrice: Number(l.unit_price) || 0,
     discount: Number(l.line_discount) || 0,
+    ...ckPctCuaDongSo(l),
     lineTotal: Number(l.line_total) || 0,
     note: l.note ?? null,
   }))
@@ -257,8 +272,9 @@ export default function SalesInvoicePrintPage() {
             { label: "Ghi chú hóa đơn", text: inv.notes },
           ]}
           total={Number(inv.total) || 0}
-          /* ⚠ GIẢM GIÁ CẢ ĐƠN (mig 183) — in đúng dòng "Chiết khấu hóa đơn". */
+          /* ⚠ GIẢM GIÁ CẢ ĐƠN (mig 183) — in đúng dòng "Chiết khấu hóa đơn"; gõ theo % thì in % (mig 268). */
           invoiceDiscount={inv.subtotal == null ? 0 : giamCuaHoaDon(lines, inv.subtotal)}
+          invoiceDiscountPct={pctDonTuSo(inv, lines)}
           returnCredit={doiTra.credit}
           returnLines={doiTra.lines}
           footerNote={

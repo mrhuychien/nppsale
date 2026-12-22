@@ -304,7 +304,8 @@ describe("dọn mẫu in theo chốt của chủ nhà", () => {
     // ⚠ Vẫn KHÔNG in `discount` thô: nó chưa quy cùng thang với thành
     //   tiền, in ra là dòng đó hết cộng được.
     expect(PRINT).not.toContain("{formatCurrency(l.discount)}")
-    expect(PRINT).toContain("{formatCurrency(l.ck)}")
+    // Gõ theo % thì in %, bằng tiền thì in tiền (chủ nhà 22/12/2026).
+    expect(PRINT).toContain("{l.ckPct ? chuPct(l.ckPct.pct) : formatCurrency(l.ck)}")
   })
 
   it("có dòng Tổng cộng và Tổng tiền hàng", () => {
@@ -318,13 +319,13 @@ describe("dọn mẫu in theo chốt của chủ nhà", () => {
    * lệch vài đồng mà không ai lần ra.
    */
   /**
-   * ⚠ ĐỔI CHỦ Ý 24/09/2026 (mig 183 — giảm giá cả đơn sang hóa đơn), rồi 22/12/2026 (chủ nhà: "Tổng tiền hàng tính luôn
-   *   tiền sau chiết khấu, tiền chiết khấu tính = 0"): "Tổng tiền hàng" là tiền TRƯỚC mọi chiết khấu (`tienHang` của
-   *   `tongTrenToIn`), "Tổng cộng" vẫn là `total`. Không có chiết khấu thì hai số bằng nhau.
+   * ⚠ ĐỔI CHỦ Ý 24/09/2026 (mig 183 — giảm giá cả đơn sang hóa đơn): "Tổng tiền hàng" là tiền TRƯỚC giảm giá cả đơn
+   *   (`goodsTotal` = cột Thành tiền cộng lại), "Tổng cộng" vẫn là `total`. Chiết khấu DÒNG chỉ ở cột CK, không vào dòng
+   *   tổng (chủ nhà 22/12/2026). Không có giảm cả đơn thì hai số bằng nhau.
    */
-  it("dòng tổng: tiền hàng trước chiết khấu, tổng cộng = total của hóa đơn", () => {
+  it("dòng tổng: tiền hàng trước giảm giá cả đơn, tổng cộng = total của hóa đơn", () => {
     const row = PRINT.slice(PRINT.indexOf(">Tổng tiền hàng</td>"))
-    expect(row.slice(0, 300)).toContain("{formatCurrency(tienHang)}")
+    expect(row.slice(0, 300)).toContain("{formatCurrency(goodsTotal)}")
     const cong = PRINT.slice(PRINT.indexOf(">Tổng cộng</td>"))
     expect(cong.slice(0, 300)).toContain("{formatCurrency(total)}")
   })

@@ -209,8 +209,10 @@ function viPhamKhoa(table, rows, input, upsert) {
 /* Bảng DÒNG của chứng từ → khoá ngoại về `id` chứng từ. Câu nhúng `loc_sp:<bảng dòng>!inner(cột)` (bộ lọc sản phẩm của
    danh sách — `@/lib/list/loc-san-pham`, chủ nhà 15/11/2026) trên bảng chứng từ thì NỐI THẬT sang bảng dòng như PostgREST
    (dữ liệu mẫu không dựng sẵn mảng dòng trong từng chứng từ).
-   ⚠ CHỈ tên nhúng `loc_sp`: các màn khác nhúng `lines:return_lines(…, product:products(…))` (lồng) và bài e2e của chúng dựng
-   sẵn mảng trong dòng mẫu — nối thật cho mọi nhúng là đổi kết quả của cả loạt bài không liên quan. */
+   ⚠ CHỈ các tên nhúng trong `NHUNG_THAT` (`loc_sp`; `pct_dong` — % chiết khấu của dòng đơn, mig 268): các màn khác nhúng
+   `lines:return_lines(…, product:products(…))` (lồng) và bài e2e của chúng dựng sẵn mảng trong dòng mẫu — nối thật cho mọi
+   nhúng là đổi kết quả của cả loạt bài không liên quan. */
+const NHUNG_THAT = new Set(["loc_sp", "pct_dong"])
 const DONG_CUA = {
   sales_orders: { sales_order_lines: "order_id" },
   sales_invoices: { sales_invoice_lines: "invoice_id" },
@@ -223,7 +225,7 @@ const DONG_CUA = {
 function noiDong(db, table, sel, rows) {
   const can = []
   for (const m of sel.matchAll(/(\w+):(\w+)(?:!inner|!left)?\(([^)]*)\)/g)) {
-    if (m[1] !== "loc_sp") continue
+    if (!NHUNG_THAT.has(m[1])) continue
     const fk = DONG_CUA[table]?.[m[2]]
     if (fk) can.push({ alias: m[1], bang: m[2], fk, cot: m[3].split(",").map((c) => c.trim()).filter(Boolean) })
   }

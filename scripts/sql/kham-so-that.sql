@@ -1186,4 +1186,36 @@ SELECT 106, 'Mig 267 (Điểm bán cần cập nhật: tab Đã duyệt)',
             ELSE ' · điểm bán đã duyệt: '
               || (xpath('/row/n/text()', query_to_xml($q$SELECT count(*) AS n FROM public.customers
                      WHERE status = 'active' AND photo_approved_at IS NOT NULL$q$, false, true, '')))[1]::text END
+UNION ALL
+-- 107. Mig 268 — sổ nhớ chiết khấu gõ theo % (chủ nhà 22/12/2026, mẫu in hoá đơn: "nếu mình giảm giá bằng tiền thì thể hiện bằng
+--      tiền, nếu bằng % thì thể hiện %"). Chưa chạy thì tờ in hiện số tiền cho mọi khoản giảm, không sai tiền. Cùng migration
+--      vá "Xuất đủ" / Xuất hàng điện thoại làm rơi giảm giá CẢ ĐƠN: ghi chú đếm số tờ còn hiệu lực đang dính — kê từng tờ bằng
+--      supabase/diagnostics/kham_giam_gia_don_bi_roi.sql (cùng phép).
+SELECT 107, 'Mig 268 (Sổ nhớ chiết khấu theo % + Xuất hàng giữ giảm giá cả đơn)',
+  CASE WHEN (SELECT count(*) FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND ((column_name = 'discount_pct'
+                      AND table_name IN ('sales_orders', 'sales_order_lines', 'sales_invoices', 'sales_invoice_lines'))
+                  OR (column_name = 'gross_unit_price' AND table_name IN ('sales_order_lines', 'sales_invoice_lines')))) < 6
+       THEN 'CHƯA — chạy migration 268 (tờ in chưa hiện được %; bản app cũ "Xuất đủ" còn làm rơi giảm giá cả đơn)'
+       WHEN position('(mig 268)' IN pg_get_functiondef('public.create_order_with_lines(jsonb)'::regprocedure)) = 0
+         OR position('(mig 268)' IN pg_get_functiondef('public.post_invoice(jsonb)'::regprocedure)) = 0
+         OR position('(mig 268)' IN pg_get_functiondef('public._mac_dinh_lap_lai(uuid, jsonb)'::regprocedure)) = 0
+       THEN 'LỆCH — có cột mà hàm tạo đơn / xuất hàng / sửa HĐ chưa ghi % — chạy lại migration 268'
+       WHEN has_function_privilege('authenticated', 'public._giam_don_xuat_mac_dinh(uuid, jsonb)', 'EXECUTE')
+       THEN 'LỆCH — hàm nội bộ mig 268 gọi thẳng được từ trình duyệt — chạy lại migration 268'
+       ELSE 'OK — đã vá' END,
+  (SELECT 'HĐ còn hiệu lực KHÔNG trừ giảm giá cả đơn mà đơn có: ' || count(*) || ' tờ, ' || coalesce(sum(t107.giam), 0) || 'đ'
+     FROM (SELECT CASE WHEN d.hang > 0 AND h.hang < d.hang THEN round((round(d.hang) - round(coalesce(so.subtotal, 0))) * h.hang / d.hang)
+                       ELSE round(d.hang) - round(coalesce(so.subtotal, 0)) END AS giam
+             FROM public.sales_invoices si
+             JOIN public.sales_orders so ON so.id = si.order_id
+             JOIN (SELECT l.order_id, sum(l.quantity * l.unit_price) AS hang, count(*) AS n
+                     FROM public.sales_order_lines l WHERE l.quantity > 0 GROUP BY l.order_id) d ON d.order_id = so.id
+             JOIN (SELECT l.invoice_id, sum(l.line_total) AS hang, count(*) AS n
+                     FROM public.sales_invoice_lines l GROUP BY l.invoice_id) h ON h.invoice_id = si.id
+            WHERE si.status = 'posted'
+              AND round(d.hang) - round(coalesce(so.subtotal, 0)) > greatest(1, d.n)
+              AND round(h.hang) - round(coalesce(si.subtotal, 0)) <= greatest(1, h.n)) t107
+    WHERE t107.giam > 0)
 ) t ORDER BY stt;

@@ -128,7 +128,7 @@ describe("hai màn in dùng đúng luật", () => {
   it("hoá đơn: ngày HĐ + giờ tạo (đọc created_at), câu Lưu ý của NPP", () => {
     expect(HD).toContain("issuedText={ngayGioHoaDon(inv.invoice_date, inv.created_at)}")
     expect(HD).toContain("issuedAt={ngayChungTu(inv.invoice_date)}")
-    expect(HD).toMatch(/\.from\("sales_invoices"\)\s*\.select\(\s*"[^"]*\bcreated_at\b/)
+    expect(HD).toMatch(/\.from\("sales_invoices"\)\s*\.select\(\s*`[^`]*\bcreated_at\b/)
     expect(HD).toContain("printNote: luuYTrenTo(org)")
   })
   it("đơn đặt hàng: câu Lưu ý của NPP; ngày vẫn chỉ NGÀY đơn (chủ nhà chỉ nói giờ tạo HÓA ĐƠN)", () => {

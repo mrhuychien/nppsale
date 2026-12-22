@@ -147,3 +147,16 @@ export async function selectResilient<T>(
     usedFallback: false,
   }
 }
+
+/**
+ * Câu đọc CÓ CỘT MỚI mà sổ có thể chưa chạy migration thêm cột: đọc kèm cột mới trước; sổ báo thiếu cột thì đọc lại không có nó.
+ * Lỗi khác trả nguyên cho nơi gọi. Sổ đã chạy migration thì vẫn đúng một câu.
+ *
+ * Khác `selectResilient`: giữ nguyên hình dạng trả lời (một dòng / nhiều dòng) và mã lỗi của PostgREST.
+ */
+export async function docKemCotMoi<R extends { error: { message?: string; code?: string } | null }>(
+  doc: (cotMoi: boolean) => PromiseLike<R>
+): Promise<R> {
+  const r = await doc(true)
+  return isSchemaMismatch(r.error) ? doc(false) : r
+}

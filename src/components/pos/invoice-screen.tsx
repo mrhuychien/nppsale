@@ -27,7 +27,7 @@
  *   BÁN, tính tiền khách — và không có khối hàng trả nào để xem hay sửa.
  */
 
-import { kepGiamGia, kiemGiamGia, nhanTranGiamGia, userDiscountRulesFrom, userPriceRulesFrom } from "@/lib/pricing"
+import { kepGiamGia, kiemGiamGia, nhanTranGiamGia, userDiscountRulesFrom, userPriceRulesFrom, vuotTranGiam } from "@/lib/pricing"
 import { GIAM_TOI_DA_GIA_TRA_PCT, duoiSanGiaTra, giaDaBanThapNhat, returnFloorFor } from "@/lib/sell/returns"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -38,7 +38,10 @@ import { errorMessage } from "@/lib/errors"
 import { useToast } from "@/hooks/use-toast"
 import { formatCurrency } from "@/lib/utils"
 import { PAYMENT_TERMS, RETURN_REASONS } from "@/lib/constants"
-import { giamCuaChungTu, giamGiaDonConLai } from "@/lib/pos/invoice-discount"
+import { giamGiaDonConLai } from "@/lib/pos/invoice-discount"
+import { oGiamDonTuSo, pctDonGhiSo } from "@/lib/pos/giam-pct"
+import { COT_PCT_DAU, COT_PCT_DON, COT_PCT_DONG, ckPctCuaDongSo, ganCkPct, giamCaDon, giamCaTo, type DonGiamGia } from "@/lib/orders/giam-gia-don"
+import { docKemCotMoi } from "@/lib/supabase/resilient"
 import {
   invoiceTotals, loadInvoiceableLines, postInvoice, reissueInvoice,
   invoiceWarnings, shortageOf, type PostInvoiceResult,
@@ -46,7 +49,7 @@ import {
   DA_KIEM_LAI_CHUA_THAY, CHO_LAU_MS,
 } from "@/lib/orders/post-invoice"
 import {
-  seedForNew, seedForReissue, makeAddedRow, toDraft, toDraftCoGiam, rowsOverOrdered,
+  seedForNew, seedForReissue, makeAddedRow, toDraft, toDraftCoGiam, rowsOverOrdered, doiGiaDong, moGiamPct,
   type EditorRow, type ReissueSeedLine,
 } from "@/lib/orders/invoice-editor"
 import { cauDoiKhach, khachGuiLen, khoaDoiKhach, reissueLock, reissuePaymentNote } from "@/lib/pos/invoice-edit"
@@ -205,16 +208,16 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
    * đơn CHƯA dùng ở tờ khác. Sửa hóa đơn: đúng khoản giảm tờ cũ đang mang.
    */
   const [giamDonNhap, setGiamDonNhap] = useState<DiscountInput>({ value: 0, unit: "vnd" })
-  /** Các lượt nạp đặt khoản giảm bằng ĐỒNG (số đã suy ra từ đơn / tờ cũ). */
-  /** Khoản giảm đơn nạp sẵn (từ đơn / tờ cũ) — NV không có quyền vẫn xuất được nếu giữ nguyên. */
-  const [giamDonGoc, setGiamDonGoc] = useState(0)
-  const setGiamDon = (v: number) => {
-    const g = Math.max(0, Math.round(v))
-    setGiamDonNhap({ value: g, unit: "vnd" })
-    setGiamDonGoc(g)
-  }
+  /**
+   * Khoản giảm đơn nạp sẵn (từ đơn / tờ cũ) — NV không có quyền vẫn xuất được nếu giữ nguyên. `pct` = % của sổ mà ô phải để
+   * bằng tiền (`oGiamDonTuSo`): không đổi số tiền thì tờ in vẫn là "5%" (mig 268).
+   */
+  const [giamDonGoc, setGiamDonGoc] = useState<{ tien: number; pct: number | null }>({ tien: 0, pct: null })
   /* ⚠ QUYỀN GIẢM GIÁ (mig 185) — tắt thì ô giảm dòng / giảm đơn ẩn. */
   const quyenGiam = useMemo(() => userDiscountRulesFrom(user), [user])
+  /* Cho hiệu ứng nạp đọc quyền MỚI NHẤT: hồ sơ người dùng có thể về sau lúc hiệu ứng bắt đầu chạy. */
+  const quyenGiamRef = useRef(quyenGiam)
+  quyenGiamRef.current = quyenGiam
   /**
    * GIẢM GIÁ THEO DÒNG gõ trên màn này (theo `key` dòng) — ô "Giảm giá" như
    * màn đơn (chủ nhà 24/09/2026). Lưu thì quy về đơn giá (`toDraftCoGiam`).
@@ -269,15 +272,22 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
       try {
         let oid = orderIdProp
         let seed: ReissueSeedLine[] | null = null
+        /** Giảm giá cả đơn mang sang tờ này: số tiền + % đã gõ (còn khớp số tiền ấy). */
+        let giamMang: { tien: number; pct: number | null } = { tien: 0, pct: null }
 
         if (invoiceId) {
           const [h, l, e, rc] = await Promise.all([
-            sb.from("sales_invoices")
-              .select("id, invoice_code, status, order_id, notes, payment_terms, posted_by, sales_user_id, subtotal, invoice_date")
-              .eq("id", invoiceId).maybeSingle(),
-            sb.from("sales_invoice_lines")
-              .select("order_line_id, product_id, unit_name, conversion_factor, quantity, unit_price, line_discount, vat_rate, is_exchange, note, product:products(name, sku)")
-              .eq("invoice_id", invoiceId).order("sort_order", { ascending: true }),
+            /* Chiết khấu gõ theo % (mig 268) đọc kèm — sổ chưa có cột thì đọc lại không có nó. */
+            docKemCotMoi((moi) =>
+              sb.from("sales_invoices")
+                .select(`id, invoice_code, status, order_id, notes, payment_terms, posted_by, sales_user_id, subtotal, invoice_date${moi ? COT_PCT_DAU : ""}`)
+                .eq("id", invoiceId).maybeSingle()
+            ),
+            docKemCotMoi((moi) =>
+              sb.from("sales_invoice_lines")
+                .select(`order_line_id, product_id, unit_name, conversion_factor, quantity, unit_price, line_discount, vat_rate, is_exchange, note, product:products(name, sku)${moi ? COT_PCT_DONG : ""}`)
+                .eq("invoice_id", invoiceId).order("sort_order", { ascending: true })
+            ),
             sb.from("invoices")
               .select("status, misa_inv_no, misa_status")
               .eq("sales_invoice_id", invoiceId)
@@ -294,7 +304,7 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
           const hd = h.data as unknown as {
             invoice_code: string; status: string; order_id: string; notes: string | null
             payment_terms: string | null; posted_by: string | null; sales_user_id: string | null
-            subtotal: number | null; invoice_date: string | null
+            subtotal: number | null; invoice_date: string | null; discount_pct?: number | null
           } | null
           if (!hd) throw new Error("Không tìm thấy hóa đơn này, hoặc bạn không có quyền xem nó.")
           if (hd.status !== "posted") {
@@ -313,6 +323,7 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
             conversion_factor: number | null; quantity: number; unit_price: number
             line_discount: number | null; vat_rate: number | null; is_exchange: boolean | null
             note: string | null; product?: { name?: string | null; sku?: string | null } | null
+            discount_pct?: number | null; gross_unit_price?: number | null
           }
           seed = ((l.data as unknown as L[]) ?? []).map((x) => ({
             orderLineId: x.order_line_id,
@@ -329,14 +340,10 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
             productName: x.product?.name || "Sản phẩm đã xoá",
             sku: x.product?.sku || null,
             note: x.note,
+            ...ckPctCuaDongSo(x),
           }))
           /* ⚠ KHOẢN GIẢM TỜ CŨ ĐANG MANG phải đi sang tờ lập lại — bỏ là khách bị ghi nợ thêm. */
-          setGiamDon(
-            giamCuaChungTu(
-              seed.filter((x) => !x.isExchange).map((x) => ({ quantity: x.quantity, unitPrice: x.unitPrice })),
-              hd.subtotal
-            )
-          )
+          giamMang = giamCaTo(seed, hd)
           const ei = e.data as unknown as { status?: string; misa_inv_no?: string | null; misa_status?: string | null } | null
           setEInvoiceIssued(!!ei && (ei.status === "issued" || !!ei.misa_inv_no || ei.misa_status === "signed" || ei.misa_status === "replaced"))
           if (rc.error) setReceiptErr(errorMessage(rc.error))
@@ -353,10 +360,12 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
         if (!oid) throw new Error("Thiếu đơn hàng để lập hóa đơn.")
         setOrderId(oid)
 
-        const [o, ds, rt, hdKhac] = await Promise.all([
-          sb.from("sales_orders")
-            .select("order_code, status, notes, payment_terms, sales_user_id, customer_id, subtotal, customer:customers(store_name, phone, address)")
-            .eq("id", oid).maybeSingle(),
+        const [o, dsTho, rt, hdKhac] = await Promise.all([
+          docKemCotMoi((moi) =>
+            sb.from("sales_orders")
+              .select(`order_code, status, notes, payment_terms, sales_user_id, customer_id, subtotal, customer:customers(store_name, phone, address)${moi ? COT_PCT_DON : ""}`)
+              .eq("id", oid).maybeSingle()
+          ),
           loadInvoiceableLines(sb, oid),
           sb.from("returns")
             .select("id, status, invoice_id, credit_with_invoice, lines:return_lines(id, product_id, unit_name, quantity, unit_price, vat_rate, is_exchange, note, reason, product:products(name, sku))")
@@ -374,9 +383,9 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
         if (o.error) throw o.error
         const don = o.data as unknown as {
           order_code: string; status: string; notes: string | null; payment_terms: string | null
-          sales_user_id: string | null; customer_id: string; subtotal: number | null
+          sales_user_id: string | null; customer_id: string
           customer?: { store_name?: string | null; phone?: string | null; address?: string | null } | null
-        } | null
+        } & DonGiamGia | null
         if (!don) throw new Error("Không tìm thấy đơn hàng, hoặc bạn không có quyền xem nó.")
         /* ⚠ ĐƠN ĐÃ XUẤT RỒI (chủ nhà 03/11/2026, khách NPP: bấm Xuất hàng lúc máy chủ chậm, thoát ra vào lại thì đơn đã Hoàn
            thành mà tờ chưa in — "người nào ko quen … sẽ rơi vào quên đơn đó"). Mở lại màn Xuất hàng của đơn ấy (tải lại trang,
@@ -389,6 +398,8 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
             return
           }
         }
+        /* Cặp % của dòng ĐƠN chỉ cần khi xuất mới; sửa tờ thì theo tờ cũ (`seed`). */
+        const ds = invoiceId ? dsTho : ganCkPct(dsTho, don)
         setOrderCode(don.order_code)
         if (!invoiceId) setDieuKhoan(don.payment_terms)
         /* ⚠ Chủ nhà 26/09/2026: "Bỏ hết phần ghi chú đơn hàng, chỉ dùng ghi chú dòng" — ghi
@@ -404,16 +415,17 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
             })
           } else {
             type HK = { subtotal: number | null; lines?: Array<{ quantity: number; unit_price: number; is_exchange: boolean | null }> | null }
-            setGiamDon(
-              giamGiaDonConLai({
-                dongDon: ds.filter((l) => l.orderLineId).map((l) => ({ quantity: l.orderedQty, unitPrice: l.unitPrice })),
-                subtotalDon: don.subtotal,
-                hoaDonKhac: ((hdKhac.data as unknown as HK[]) ?? []).map((h) => ({
-                  subtotal: h.subtotal,
-                  dong: (h.lines ?? []).filter((l) => !l.is_exchange).map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
-                })),
-              })
-            )
+            const cuaDon = giamCaDon(ds, don)
+            const conLai = don.subtotal == null ? 0 : giamGiaDonConLai({
+              dongDon: ds.filter((l) => l.orderLineId).map((l) => ({ quantity: l.orderedQty, unitPrice: l.unitPrice })),
+              subtotalDon: Number(don.subtotal),
+              hoaDonKhac: ((hdKhac.data as unknown as HK[]) ?? []).map((h) => ({
+                subtotal: h.subtotal,
+                dong: (h.lines ?? []).filter((l) => !l.is_exchange).map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
+              })),
+            })
+            /* Tờ khác đã dùng một phần thì phần còn lại không còn là x% của đơn — chỉ mang số tiền. */
+            giamMang = { tien: conLai, pct: conLai === cuaDon.tien ? cuaDon.pct : null }
           }
           setNguoi((n) => ({ ...n, ganId: don.sales_user_id }))
           setGanCuaDon(don.sales_user_id)
@@ -430,8 +442,21 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
          *   hàng đổi trả lúc lưu (`dongHangDoi`). Xem @/lib/pos/invoice-exchange.
          */
         const tatCa = seed ? seedForReissue(ds, seed) : seedForNew(ds)
-        setRows(tatCa.filter((r) => !r.isExchange))
-        soDongNap = tatCa.filter((r) => !r.isExchange).length
+        /* ⚠ GÕ THEO % THÌ MỞ LẠI THÀNH % (chủ nhà 22/12/2026): dòng về giá trước giảm + "5%" ở ô Giảm giá; giảm giá đơn hiện
+           "5%" khi ra đúng số tiền đang mang và người mở tự giảm được mức ấy — xem `moGiamPct`, `oGiamDonTuSo`. */
+        const quyen = quyenGiamRef.current
+        const mo = moGiamPct(tatCa.filter((r) => !r.isExchange), quyen)
+        setRows(mo.rows)
+        setGiamDong(mo.giam)
+        soDongNap = mo.rows.length
+        {
+          const hang = invoiceTotals(toDraftCoGiam(mo.rows, mo.giam)).goods
+          const { o: oGiam, giu } = oGiamDonTuSo({
+            giam: giamMang.tien, pct: giamMang.pct, nen: hang, tran: hang, duocGo: !vuotTranGiam(giamMang.tien, hang, quyen),
+          })
+          setGiamDonNhap(oGiam)
+          setGiamDonGoc({ tien: giamMang.tien, pct: giu })
+        }
         const doiTuPhieu = new Set(
           ((rt.data as unknown as Array<{ status: string; invoice_id: string | null; lines?: Array<{ product_id: string; is_exchange: boolean | null }> | null }>) ?? [])
             .filter((r) => (r.status === "draft" || r.status === "submitted") && (invoiceId ? r.invoice_id === invoiceId : r.invoice_id === null))
@@ -652,7 +677,8 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
   /* ------------------------------------------------------------------ */
 
   const suaDong = useCallback((key: string, p: Partial<EditorRow>) => {
-    setRows((c) => c.map((r) => (r.key === key ? { ...r, ...p } : r)))
+    /* Gõ lại giá / đổi đơn vị thì khoản giảm mang từ đơn bỏ theo (`doiGiaDong`). */
+    setRows((c) => c.map((r) => (r.key === key ? doiGiaDong(r, p) : r)))
   }, [])
 
   /**
@@ -770,7 +796,7 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
         rows.map((r) => ({ giam: discountAmount(giamDong[r.key] ?? { value: 0, unit: "vnd" }, lineGross(r.qty, r.price)), tienHang: lineGross(r.qty, r.price) })),
         { giam: giamDon, tienHang: tienSauGiamDong },
         quyenGiam,
-        giamDonGoc
+        giamDonGoc.tien
       )
       if (loi) { toast({ title: loi, variant: "destructive" }); return }
     }
@@ -842,19 +868,20 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
           router.replace(`/pos/hoa-don/${r.invoiceId}`)
         }
       }
+      const discountPct = pctDonGhiSo(giamDonNhap, giamDon, giamDonGoc)
       let r: PostInvoiceResult
       daKiemLai = false
       try {
         r = invoiceId
           ? await reissueInvoice(createClient(), invoiceId, {
               lines: draft, notes: ghiChu.trim() || null, invoiceDate: ngay || null,
-              paymentTerms: dieuKhoan, returnEdits, returnAdds, discount: tong.discount,
+              paymentTerms: dieuKhoan, returnEdits, returnAdds, discount: tong.discount, discountPct,
               traDaNhap: phieuDaNhap.length > 0 ? cheDoTra : null,
               customerId: khoaKhach ? null : khachGuiLen(khachGoc?.id, khach?.id),
             })
           : await postInvoice(createClient(), {
               orderId, lines: draft, notes: ghiChu.trim() || null, invoiceDate: ngay || null,
-              paymentTerms: dieuKhoan, returnAdds, returnEdits, discount: tong.discount,
+              paymentTerms: dieuKhoan, returnAdds, returnEdits, discount: tong.discount, discountPct,
             })
       } catch (e) {
         /* ⚠ CHƯA BIẾT KẾT QUẢ ≠ HỎNG (chủ nhà 03/11/2026, khách NPP: bấm Xuất hàng lúc chậm, tưởng chưa xuất, vào lại đã Hoàn
@@ -894,7 +921,7 @@ export function InvoiceScreen({ orderId: orderIdProp = null, invoiceId = null }:
       setKiemLai(false)
       setDangLuu(false)
     }
-  }, [dangLuu, khoa, soDong, orderId, orderCode, phieuDaNhap.length, cheDoTra, traMoi, traCu, traSua, traDv, traGhi, invoiceId, draft, ghiChu, ngay, dieuKhoan, chuKy, invoiceCode, router, toast, nguoi.ganId, ganCuaDon, tong.discount, rows, giamDong, giamDon, tienSauGiamDong, quyenGiam, giamDonGoc, ketThuc, khoaKhach, khachGoc?.id, khach?.id, soTraDuoiSan, cauTraDuoiSan])
+  }, [dangLuu, khoa, soDong, orderId, orderCode, phieuDaNhap.length, cheDoTra, traMoi, traCu, traSua, traDv, traGhi, invoiceId, draft, ghiChu, ngay, dieuKhoan, chuKy, invoiceCode, router, toast, nguoi.ganId, ganCuaDon, tong.discount, rows, giamDong, giamDon, giamDonNhap, tienSauGiamDong, quyenGiam, giamDonGoc, ketThuc, khoaKhach, khachGoc?.id, khach?.id, soTraDuoiSan, cauTraDuoiSan])
 
   /* ⚠ ĐANG GHI SỔ MÀ ĐÓNG TAB / TẢI LẠI = mất câu trả lời và lệnh in đi kèm (chủ nhà 03/11/2026, khách NPP: "khi loát kém a
      thoát máy rồi vào lại thì nó đã ra hoàn thành"). Trình duyệt hỏi lại trước khi rời trang; chờ quá `CHO_LAU_MS` thì nút

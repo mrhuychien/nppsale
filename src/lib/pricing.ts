@@ -116,9 +116,15 @@ export function nhanTranGiamGia(rules: UserDiscountRules): string {
 /**
  * Kẹp một ô giảm giá vào trần của người dùng — gõ quá thì ô tự về đúng mức
  * trần (giữ cách nhập ₫ / % người dùng đang chọn), không lặng lẽ bỏ.
+ *
+ * ⚠ GÕ % MÀ TRẦN CŨNG LÀ % THÌ SO % VỚI %. So bằng tiền thì trần làm tròn xuống, khoản giảm làm tròn thường: trần 5%, gõ đúng 5%
+ *   trên 33.330đ là 1.667 > 1.666 → ô tự thành 4,9984% và tờ in không còn hiện được "5%" (chủ nhà 22/12/2026).
  */
 export function kepGiamGia(d: DiscountInput, tienHang: number, rules: UserDiscountRules): DiscountInput {
   if (!rules.allowed) return { value: 0, unit: d.unit }
+  if (d.unit === "pct" && rules.maxType === "pct" && rules.maxValue !== null) {
+    return d.value <= rules.maxValue ? d : { value: Math.min(100, rules.maxValue), unit: "pct" }
+  }
   const tran = tranGiamGia(rules, tienHang)
   if (!Number.isFinite(tran)) return d
   if (discountAmount(d, tienHang) <= tran) return d
@@ -128,9 +134,17 @@ export function kepGiamGia(d: DiscountInput, tienHang: number, rules: UserDiscou
   return { value: g > 0 ? Math.floor((tran / g) * 1_000_000) / 10_000 : 0, unit: "pct" }
 }
 
-/** Khoản giảm (đồng) có vượt trần không — chốt lúc gửi đơn. */
+/**
+ * Khoản giảm (đồng) có vượt trần không — chốt lúc gửi đơn. Trần % thì cho đúng số tiền của % ấy sau khi làm tròn tới đồng
+ * (`discountAmount`) — máy chủ (mig 226) cũng chừa phần làm tròn này.
+ */
 export function vuotTranGiam(giam: number, tienHang: number, rules: UserDiscountRules): boolean {
-  return giam > 0 && giam > tranGiamGia(rules, tienHang)
+  if (!(giam > 0)) return false
+  const tran = tranGiamGia(rules, tienHang)
+  if (rules.allowed && rules.maxType === "pct" && rules.maxValue !== null) {
+    return giam > Math.max(tran, discountAmount({ value: Math.min(100, rules.maxValue), unit: "pct" }, tienHang))
+  }
+  return giam > tran
 }
 
 /**

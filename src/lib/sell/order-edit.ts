@@ -3,9 +3,10 @@ import { insertReturnLines } from "@/lib/orders/create"
 import type { ReturnCartLine } from "@/lib/sell/returns"
 import { conversionFor, unitPriceFor } from "@/lib/sell/pricing"
 import type { SellProduct } from "@/lib/sell/ref-data"
-import { giaTruocGiamTuSo, type CartLine } from "@/lib/sell/cart"
+import { ckPctTuSo, giaTruocGiamTuSo, type CartLine } from "@/lib/sell/cart"
 import { toOrderLine } from "@/lib/sell/create-order"
 import { decideStatus, type StatusDecisionInput } from "@/lib/sell/submit"
+import type { UserDiscountRules } from "@/lib/pricing"
 
 /**
  * Sửa một đơn đã lưu, bằng CHÍNH màn bán hàng.
@@ -28,6 +29,9 @@ export interface OrderLineRow {
   vat_rate?: number | null
   /** Khoản giảm dòng đã ghi (so giá bảng). Vắng = 0 — xem `giaTruocGiamTuSo`. */
   line_discount?: number | null
+  /** Giảm giá dòng gõ theo % + đơn giá trước giảm (mig 268). Vắng = giảm bằng tiền / sổ chưa có cột. */
+  discount_pct?: number | null
+  gross_unit_price?: number | null
 }
 
 /**
@@ -45,7 +49,9 @@ export interface OrderLineRow {
 export function orderLinesToCart(
   rows: OrderLineRow[],
   products: SellProduct[],
-  groupId: string | null | undefined
+  groupId: string | null | undefined,
+  /** Quyền giảm giá của người đang mở đơn — quyết định ô giảm giá dòng mở lại ở % hay ở số tiền. */
+  quyen?: UserDiscountRules
 ): CartLine[] {
   const byId = new Map(products.map((p) => [p.id, p]))
   return rows.map((r) => {
@@ -54,7 +60,9 @@ export function orderLinesToCart(
     const listPrice = p ? unitPriceFor(p, r.unit_name, groupId) : Number(r.unit_price) || 0
     /* ⚠ GIẢM GIÁ DÒNG ĐÃ LƯU dựng lại thành (giá trước giảm + khoản giảm), không để
        đơn giá sau giảm nằm như một giá bị sửa xuống dưới giá bảng (L-TS1). */
-    const g = giaTruocGiamTuSo({ unitPrice: Number(r.unit_price) || 0, lineDiscount: r.line_discount, qty, listPrice })
+    const g = giaTruocGiamTuSo({
+      unitPrice: Number(r.unit_price) || 0, lineDiscount: r.line_discount, qty, listPrice, ck: ckPctTuSo(r), quyen,
+    })
     return {
       productId: r.product_id,
       unit: r.unit_name,
@@ -67,6 +75,7 @@ export function orderLinesToCart(
       /* ⚠ Thuế ĐÃ CHỌN trên dòng đơn đi trước thuế danh mục (mig 183). */
       vatRate: r.vat_rate != null ? Number(r.vat_rate) : Number(p?.vat_rate ?? 0),
       ...(g.discount ? { discount: g.discount, giamGoc: g.giamGoc } : {}),
+      ...(g.ckPct ? { ckPct: g.ckPct } : {}),
     }
   })
 }
@@ -270,19 +279,52 @@ export function planOrderLines(
 }
 
 /**
- * ⚠ MÁY CHỦ CHƯA CHẠY MIG 183 thì `sales_order_lines.vat_rate` là cột lạ và
- *   PostgREST từ chối cả lệnh. Bỏ RIÊNG cột ấy rồi ghi lại — thuế dòng rơi
- *   về thuế mặt hàng như trước, còn mọi thứ khác vẫn lưu.
+ * ⚠ SỔ CHƯA CHẠY MIGRATION THÊM CỘT thì cột mới là cột lạ và PostgREST từ chối cả lệnh (PGRST204, nêu tên MỘT cột). Bỏ RIÊNG
+ *   nhóm cột ấy rồi ghi lại, mọi thứ khác vẫn lưu:
+ *   · `discount_pct` / `gross_unit_price` (mig 268) — tờ in hiện số tiền thay vì %;
+ *   · `vat_rate` (mig 183) — thuế dòng rơi về thuế mặt hàng.
+ * Lỗi không nêu tên cột nào thì bỏ lần lượt theo thứ tự trên (cột mới nhất trước), để khỏi mất thuế vì cột %.
  */
-function thieuCotThue(e: { message?: string; code?: string } | null): boolean {
-  if (!e) return false
-  return e.code === "PGRST204" || /vat_rate/i.test(e.message ?? "")
+const NHOM_COT_MOI: ReadonlyArray<{ cot: readonly string[]; dau: RegExp }> = [
+  { cot: ["discount_pct", "gross_unit_price"], dau: /'?(discount_pct|gross_unit_price)'?/i },
+  { cot: ["vat_rate"], dau: /vat_rate/i },
+]
+type LoiGhi = { message?: string; code?: string } | null
+
+/** Nhóm cột phải bỏ thêm sau lỗi `e`; `null` = không phải lỗi thiếu cột (hoặc đã bỏ hết) → ném lỗi. */
+function nhomCotThieu(e: LoiGhi, daBo: ReadonlySet<string>): readonly string[] | null {
+  if (!e) return null
+  const thieuCot = e.code === "PGRST204" || e.code === "42703"
+  const con = NHOM_COT_MOI.filter((n) => !n.cot.some((c) => daBo.has(c)))
+  /* `vat_rate` giữ luật cũ: chỉ cần câu lỗi nhắc tên cột. Hai cột % thì phải đúng là lỗi thiếu cột — lỗi khác (vd. CHECK) nhắc
+     tên chúng mà lặng lẽ bỏ đi thì sổ còn giữ % cũ. */
+  const neuTen = con.find((n) => n.dau.test(e.message ?? "") && (thieuCot || n.cot[0] === "vat_rate"))
+  if (neuTen) return neuTen.cot
+  return thieuCot && !NHOM_COT_MOI.some((n) => n.dau.test(e.message ?? "")) ? (con[0]?.cot ?? null) : null
 }
-function boThue<T extends object>(row: T): T {
-  const { vat_rate: _bo, ...con } = row as T & { vat_rate?: unknown }
-  void _bo
-  return con as T
+function boCot<T extends object>(row: T, bo: ReadonlySet<string>): T {
+  if (bo.size === 0) return row
+  return Object.fromEntries(Object.entries(row).filter(([k]) => !bo.has(k))) as T
 }
+
+/**
+ * Ghi `row`, gặp cột sổ chưa có thì bỏ nhóm cột ấy rồi ghi lại. `daBo` dùng chung cho cả lượt lưu: biết thiếu ở dòng đầu thì
+ * các dòng sau không gửi thừa nữa.
+ */
+async function ghiBoCotLa<R extends { error: LoiGhi }>(
+  daBo: Set<string>,
+  ghi: (bo: <T extends object>(row: T) => T) => PromiseLike<R>
+): Promise<R> {
+  for (;;) {
+    const r = await ghi((row) => boCot(row, daBo))
+    const them = nhomCotThieu(r.error, daBo)
+    if (!them) return r
+    them.forEach((c) => daBo.add(c))
+  }
+}
+
+/** Hai cột % của dòng đơn (mig 268) — luôn gửi khi SỬA: đổi từ 5% sang số tiền mà không gửi thì sổ còn giữ 5%. */
+const KHONG_CK = { discount_pct: null, gross_unit_price: null }
 
 export async function applyOrderEdit(
   supabase: Client,
@@ -396,11 +438,11 @@ export async function applyOrderEdit(
     }
   }
 
+  const daBo = new Set<string>()
   for (const u of plan.update) {
-    const sua = (row: object) =>
-      supabase.from("sales_order_lines").update(row).eq("id", u.id).select("id")
-    let { data: upd, error: updErr } = await sua(u.row)
-    if (thieuCotThue(updErr)) ({ data: upd, error: updErr } = await sua(boThue(u.row)))
+    const { data: upd, error: updErr } = await ghiBoCotLa<{ data: unknown[] | null; error: LoiGhi }>(daBo, (bo) =>
+      supabase.from("sales_order_lines").update(bo({ ...KHONG_CK, ...u.row })).eq("id", u.id).select("id")
+    )
     if (updErr) throw updErr
     if (!upd || upd.length === 0) {
       throw new Error(
@@ -411,8 +453,9 @@ export async function applyOrderEdit(
 
   if (plan.insert.length > 0) {
     const rows = plan.insert.map((r) => ({ order_id: opts.orderId, ...r }))
-    let { error: insErr } = await supabase.from("sales_order_lines").insert(rows)
-    if (thieuCotThue(insErr)) ({ error: insErr } = await supabase.from("sales_order_lines").insert(rows.map(boThue)))
+    const { error: insErr } = await ghiBoCotLa<{ error: LoiGhi }>(daBo, (bo) =>
+      supabase.from("sales_order_lines").insert(rows.map((r) => bo(r)))
+    )
     if (insErr) throw insErr
   }
 
@@ -430,6 +473,8 @@ export async function applyOrderEdit(
     subtotal: opts.payload.order.subtotal,
     vat: opts.payload.order.vat,
     total: opts.payload.order.total,
+    /* Giảm giá cả đơn gõ theo % (mig 268) — rỗng là xoá: đổi 5% sang 50.000đ thì tờ in phải hiện 50.000đ. */
+    discount_pct: opts.payload.order.discount_pct ?? null,
     notes: opts.payload.order.notes,
     status: opts.status,
     approval_reason: opts.reason || null,
@@ -455,11 +500,9 @@ export async function applyOrderEdit(
     header.sales_user_id = opts.salesUserId
   }
 
-  const { data: rows, error: headErr } = await supabase
-    .from("sales_orders")
-    .update(header)
-    .eq("id", opts.orderId)
-    .select("id")
+  const { data: rows, error: headErr } = await ghiBoCotLa<{ data: unknown[] | null; error: LoiGhi }>(daBo, (bo) =>
+    supabase.from("sales_orders").update(bo(header)).eq("id", opts.orderId).select("id")
+  )
   if (headErr) throw headErr
   // ⚠ RLS từ chối thì 0 dòng, HTTP 200, không lỗi.
   if (!rows || rows.length === 0) {

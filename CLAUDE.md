@@ -419,21 +419,41 @@ Chủ nhà 13/10/2026: *"mẫu phiếu in hiện tại không in ra hàng đổi
 - "Tổng cộng" giữ tiền hoá đơn; "Trừ hàng trả" / "Còn phải thu" là dòng thêm khi có trừ. Dòng đổi xuất đi (0đ) vẫn bỏ
   khỏi bảng hàng — món đổi hiện ở dòng "(Hàng đổi) … không trừ".
 
-### Tờ in hoá đơn / đơn đặt hàng: ba dòng tổng
-Chủ nhà 22/12/2026: *"Kiểm tra mẫu in hóa đơn bán hàng. Tổng tiền hàng tính luôn tiền sau chiết khấu, tiền chiết khấu tính = 0"*.
-- Sổ lưu đơn giá SAU giảm (`unit_price`) + khoản giảm dòng để ghi nhớ (`line_discount`); `subtotal` là số sau giảm giá cả đơn.
-  Bản cũ in "Tổng tiền hàng" = cột Thành tiền cộng lại (đã trừ CK dòng) và dòng chiết khấu CHỈ lấy giảm giá cả đơn — chiết khấu
-  của NV gần như luôn là chiết khấu DÒNG nên dòng ấy ra 0.
-- Một hàm `tongTrenToIn` (`src/components/printing/sales-invoice.tsx`) cho tờ in `SalesInvoice` (hoá đơn POS `/in/hoa-don`, màn
-  quản lý, đơn đặt hàng) và Excel "như mẫu in" (`mauBanHang`): **Tổng tiền hàng** = Σ Đ.giá × SL in trên tờ (cột Thành tiền + cột
-  CK) — TRƯỚC mọi chiết khấu; **Chiết khấu hóa đơn ( )** = Σ cột CK + giảm giá cả đơn (`giamCuaHoaDon`); **Tổng cộng** = `total`.
-  Tiền hàng − chiết khấu = tổng cộng. Cột Thành tiền từng dòng vẫn SAU CK dòng (Đ.giá × SL − CK) — như khối tiền POS / Cộng tiền
-  của màn hoá đơn (Tổng tiền hàng → Giảm giá dòng → Giảm giá đơn).
-- Có thuế: các dòng quy về giá gồm thuế (`grossUpLines`), CK dòng nhân cùng tỉ lệ; giảm đơn không nhân (khoản trừ sau thuế như POS).
-- Hạ giá thẳng ở ô Đơn giá màn Xuất hàng / Sửa HĐ (không qua ô Giảm giá) thì sổ KHÔNG ghi là CK dòng (`toDraft` chỉ chia
-  `line_discount` của đơn theo SL) → tờ in hiện giá mới ở cột Đ.giá, CK 0. Ở màn ĐƠN thì mọi giá dưới giá bảng đều là CK dòng.
-- Bộ thử: `tests/in-hoa-don-chiet-khau.test.ts` (tờ in dựng thật, Excel, 200 bộ số ngẫu nhiên có thuế + giảm đơn),
-  `e2e/in-hoa-don-chiet-khau.spec.ts` (POS, quản lý, đơn đặt hàng, hoá đơn chỉ có CK dòng).
+### Tờ in hoá đơn / đơn đặt hàng: chiết khấu gõ sao in vậy
+Chủ nhà 22/12/2026: *"Kiểm tra mẫu in hóa đơn bán hàng. Tổng tiền hàng tính luôn tiền sau chiết khấu, tiền chiết khấu tính = 0"*; cùng
+ngày, sau bản sửa cộng CK dòng vào dòng "Chiết khấu hóa đơn": *"Í a nói là,nếu mình giảm giá bằng tiền thì thể hiện bằng tiền,nếu
+bằng % thì thể hiện %. VD giảm giá 5% thì trên phiếu phần chiết khấu hiện 5% chứ ko hiện số tiền. Chiết khấu từng dòng thì hiện ở cột
+Chiết khấu còn chiết khấu tổng đơn thì hiển thị ở dòng chiết khấu hóa đơn."*
+- Tờ in `SalesInvoice` (hoá đơn POS `/in/hoa-don`, màn quản lý, đơn đặt hàng) + Excel "như mẫu in" (`mauBanHang`): **cột CK** = chiết
+  khấu DÒNG; **dòng "Chiết khấu hóa đơn ( )"** = CHỈ giảm giá cả đơn (0đ khi không có) — gõ % in "5%", gõ tiền in tiền. "Tổng tiền
+  hàng" = cột Thành tiền cộng lại (đã trừ CK dòng), nên tiền hàng − chiết khấu hóa đơn = tổng cộng (`total`). Đừng cộng CK dòng vào
+  dòng chiết khấu hóa đơn (bản sáng 22/12 làm thế, chủ nhà bảo sửa). Dòng gõ % thì cột Đ.giá là giá TRƯỚC khoản giảm (× tỉ lệ thuế —
+  `grossUpLines`); dòng gõ tiền: Đ.giá = giá sau giảm + CK / SL như cũ.
+- **Sổ nhớ cách nhập** (mig 268): `discount_pct` ở đơn / dòng đơn / hoá đơn / dòng HĐ + `gross_unit_price` (đơn giá trước khoản giảm %)
+  ở hai bảng dòng. CHỈ ĐỂ HIỆN — tiền vẫn ở `unit_price` (sau giảm), `line_discount`, `subtotal`. NULL = gõ bằng tiền / không giảm /
+  chứng từ cũ (không điền ngược: 50.000đ trên 1.000.000đ cũng ra đúng 5%). Luật TS: `src/lib/pos/giam-pct.ts`.
+- **Luôn soát % với TIỀN trước khi in / ghi** (`ckPctTuSo`, `pctDonTuSo`): lệch → coi như gõ bằng tiền. App cũ trên production sửa giá
+  mà không biết hai cột này. Nền của % cả đơn khác nhau theo màn (màn đơn: tiền hàng TRƯỚC giảm dòng; màn hoá đơn: SAU giảm dòng) →
+  `pctDonDung` nhận khoản giảm nằm giữa x% của hai nền.
+- Mở lại để sửa: ô về "5%" CHỈ khi dựng lại đúng từng đồng VÀ người mở tự giảm được mức ấy (`oGiamDonTuSo`, `giaTruocGiamTuSo`,
+  `moGiamPct`); không thì để số tiền, % đi kèm và ghi lại nếu số tiền không đổi. Gõ lại giá / đơn vị ở màn hoá đơn là bỏ khoản giảm mang
+  từ đơn (`doiGiaDong`); đổi ₫ ↔ % ra số quá 2 số lẻ thì tính là gõ bằng tiền (`pctHopLe`). Sửa đơn luôn GỬI hai cột kể cả rỗng (`KHONG_CK`) —
+  không gửi là sổ còn giữ 5% cũ.
+- **Mọi đường Xuất hàng phải gửi giảm giá cả đơn**: "Xuất hàng" ở danh sách đơn và màn Xuất hàng / Sửa HĐ điện thoại từng không gửi
+  `discount` → khoản giảm RƠI MẤT, khách bị ghi nợ cao hơn đơn. Nay `docDonGiamGia` (đọc hỏng thì NÉM, không xuất) → `giamCaDon` →
+  `giamDonMang` → `giamDonGui` (`src/lib/orders/giam-gia-don.ts`): gõ % tính lại theo hàng đang xuất, gõ tiền giữ số tiền. Máy chủ cũng
+  đỡ (mig 268, `_giam_don_xuat_mac_dinh`): `post_invoice` VẮNG khoá `discount` thì lấy của đơn (giao thiếu theo tỉ lệ hàng xuất); bỏ
+  giảm thì gửi `discount: 0`. Tìm tờ đã rơi khoản giảm trên sổ thật (chỉ đọc): `supabase/diagnostics/kham_giam_gia_don_bi_roi.sql`.
+- Giỏ /sell đọc lại từ bản lưu của máy phải giữ giảm giá đơn (`gioTuBanLuu` — bản cũ bỏ mất). Trần giảm giá theo % thì so % với %
+  (`kepGiamGia`, `vuotTranGiam`): so bằng tiền thì gõ đúng trần 5% tự thành 4,9984%.
+- Đọc cột mới đi qua `docKemCotMoi` (`src/lib/supabase/resilient.ts`): sổ chưa chạy migration (42703) thì đọc lại không có nó; ghi
+  thẳng bảng thì `ghiBoCotLa` (`src/lib/sell/order-edit.ts`) bỏ đúng nhóm cột sổ chưa có, không bỏ nhầm thuế dòng.
+- Màn xem trên máy (chi tiết hoá đơn / đơn) và Excel danh sách vẫn hiện số tiền. Hạ giá thẳng ở ô Đơn giá màn Xuất hàng / Sửa HĐ thì sổ
+  không ghi là CK dòng → tờ in hiện giá mới, CK 0; ở màn ĐƠN thì mọi giá dưới giá bảng đều là CK dòng (hiện bằng tiền).
+- Sổ giả e2e trả đủ cột bất kể `select` → bài "sổ chưa chạy 268" phải nạp dòng không có % rồi trả 42703 qua `page.route`; tên nhúng
+  `pct_dong` nối thật (`NHUNG_THAT`). Bộ thử: `tests/in-hoa-don-chiet-khau.test.ts`, `tests/chiet-khau-pct.test.ts`,
+  `tests/mig-268-chiet-khau-pct.test.ts` (chạy `scripts/sql/thu-268-chiet-khau-phan-tram.sql`), `e2e/in-hoa-don-chiet-khau.spec.ts`,
+  `e2e/chiet-khau-pct.spec.ts`.
 
 ### Tờ in hoá đơn / đơn đặt hàng: câu "Lưu ý" + giờ tạo hoá đơn + mã QR chuyển khoản
 Chủ nhà 10/11/2026: *"thêm cho tao vào dưới bảng đơn hàng/hóa đơn : Lưu ý: Khách hàng thanh toán bằng tiền mặt và chỉ chuyển

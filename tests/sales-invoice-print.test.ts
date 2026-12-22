@@ -254,11 +254,12 @@ describe("Những chỗ KHÔNG được làm mất", () => {
   it("ô Tổng tiền hàng in số đã quy đổi, không in tổng dòng thô", () => {
     const i = TPL.indexOf(">Tổng tiền hàng</td>")
     const row = TPL.slice(i, i + 400)
-    // ⚠ Từ mig 183: ô này là `goodsTotal` (= total + chiết khấu hóa đơn) —
-    //   cột tiền các dòng cộng lại; "Tổng cộng" vẫn là `total`.
-    expect(row).toContain("{formatCurrency(goodsTotal)}")
+    // ⚠ Chủ nhà 22/12/2026: ô này là tiền hàng TRƯỚC chiết khấu (`tienHang` = cột Thành tiền + cột CK, đã quy đổi);
+    //   "Tổng cộng" vẫn là `total`. Số thật: tests/in-hoa-don-chiet-khau.test.ts.
+    expect(row).toContain("{formatCurrency(tienHang)}")
     expect(row).not.toContain("lineTotal")
     expect(TPL).toContain("const { rows, goodsTotal } = grossUpLines(lines, total, chietKhauHD)")
+    expect(TPL).toContain("const { tienHang, chietKhau } = tongTrenToIn(rows, goodsTotal, chietKhauHD)")
   })
 
   it("có chiết khấu hóa đơn: các dòng cộng ra tiền hàng, tiền hàng − chiết khấu = tổng cộng", async () => {

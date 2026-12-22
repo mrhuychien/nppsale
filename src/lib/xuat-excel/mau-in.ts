@@ -11,7 +11,9 @@
  */
 import { bangChuCoAm } from "@/lib/utils/number-to-vn-words"
 import { dateVN, longDateVN, stampVN } from "@/lib/printing/doc-stamp"
-import { grossUpLines, noteBlocksOf, type SalesInvoiceLine, type SalesInvoiceReturnLine } from "@/components/printing/sales-invoice"
+import {
+  grossUpLines, noteBlocksOf, tongTrenToIn, type SalesInvoiceLine, type SalesInvoiceReturnLine,
+} from "@/components/printing/sales-invoice"
 import { soAm, type ReturnSlipLine } from "@/components/printing/return-slip"
 import { netDueOnInvoice } from "@/lib/orders/invoice-credit"
 import { tachNhanLuuY } from "@/lib/printing/luu-y-in"
@@ -251,11 +253,15 @@ export interface MauBanHang {
   chanTrai?: string | null
 }
 
-/** Y như `SalesInvoice` (components/printing/sales-invoice.tsx): cùng `grossUpLines`, cùng ba dòng tổng. */
+/**
+ * Y như `SalesInvoice` (components/printing/sales-invoice.tsx): cùng `grossUpLines`, cùng ba dòng tổng (`tongTrenToIn` —
+ * tiền hàng TRƯỚC chiết khấu, chiết khấu = CK dòng + giảm đơn; chủ nhà 22/12/2026).
+ */
 export function mauBanHang(p: MauBanHang): MauIn {
   const ck = Math.max(0, Math.round(Number(p.giamDon) || 0))
   const tra = Number(p.traHang) || 0
   const { rows, goodsTotal } = grossUpLines(p.lines, p.total, ck)
+  const { tienHang, chietKhau } = tongTrenToIn(rows, goodsTotal, ck)
   const sl = p.lines.reduce((s, l) => s + Number(l.quantity || 0), 0)
   const conPhaiThu = netDueOnInvoice(p.total, tra)
   const dong: OMau[][] = []
@@ -283,8 +289,8 @@ export function mauBanHang(p: MauBanHang): MauIn {
       { v: l.isExchange ? "không trừ" : -Math.round(l.credit) },
     ])
   )
-  dong.push([{ v: "Tổng tiền hàng", gop: 3, canh: "giua", dam: true }, { v: sl, dam: true }, { v: null }, { v: null }, { v: goodsTotal, dam: true }])
-  dong.push([{ v: "Chiết khấu hóa đơn ( )", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: ck > 0 ? -ck : 0, dam: true }])
+  dong.push([{ v: "Tổng tiền hàng", gop: 3, canh: "giua", dam: true }, { v: sl, dam: true }, { v: null }, { v: null }, { v: tienHang, dam: true }])
+  dong.push([{ v: "Chiết khấu hóa đơn ( )", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: chietKhau > 0 ? -chietKhau : 0, dam: true }])
   dong.push([{ v: "Tổng cộng", gop: 3, canh: "giua", dam: true }, { v: null }, { v: null }, { v: null }, { v: Math.round(p.total), dam: true }])
   if (tra > 0) {
     dong.push([{ v: "Trừ hàng trả", gop: 6, canh: "giua" }, { v: -Math.round(tra) }])

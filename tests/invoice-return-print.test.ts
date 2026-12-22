@@ -318,13 +318,13 @@ describe("dọn mẫu in theo chốt của chủ nhà", () => {
    * lệch vài đồng mà không ai lần ra.
    */
   /**
-   * ⚠ ĐỔI CHỦ Ý 24/09/2026 (mig 183 — giảm giá cả đơn sang hóa đơn): "Tổng tiền
-   *   hàng" là cột tiền các dòng cộng lại (`goodsTotal` = total + chiết khấu hóa
-   *   đơn), "Tổng cộng" vẫn là `total`. Không có giảm thì hai số bằng nhau.
+   * ⚠ ĐỔI CHỦ Ý 24/09/2026 (mig 183 — giảm giá cả đơn sang hóa đơn), rồi 22/12/2026 (chủ nhà: "Tổng tiền hàng tính luôn
+   *   tiền sau chiết khấu, tiền chiết khấu tính = 0"): "Tổng tiền hàng" là tiền TRƯỚC mọi chiết khấu (`tienHang` của
+   *   `tongTrenToIn`), "Tổng cộng" vẫn là `total`. Không có chiết khấu thì hai số bằng nhau.
    */
-  it("dòng tổng: tiền hàng = goodsTotal, tổng cộng = total của hóa đơn", () => {
+  it("dòng tổng: tiền hàng trước chiết khấu, tổng cộng = total của hóa đơn", () => {
     const row = PRINT.slice(PRINT.indexOf(">Tổng tiền hàng</td>"))
-    expect(row.slice(0, 300)).toContain("{formatCurrency(goodsTotal)}")
+    expect(row.slice(0, 300)).toContain("{formatCurrency(tienHang)}")
     const cong = PRINT.slice(PRINT.indexOf(">Tổng cộng</td>"))
     expect(cong.slice(0, 300)).toContain("{formatCurrency(total)}")
   })

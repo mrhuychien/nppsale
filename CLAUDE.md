@@ -419,6 +419,22 @@ Chủ nhà 13/10/2026: *"mẫu phiếu in hiện tại không in ra hàng đổi
 - "Tổng cộng" giữ tiền hoá đơn; "Trừ hàng trả" / "Còn phải thu" là dòng thêm khi có trừ. Dòng đổi xuất đi (0đ) vẫn bỏ
   khỏi bảng hàng — món đổi hiện ở dòng "(Hàng đổi) … không trừ".
 
+### Tờ in hoá đơn / đơn đặt hàng: ba dòng tổng
+Chủ nhà 22/12/2026: *"Kiểm tra mẫu in hóa đơn bán hàng. Tổng tiền hàng tính luôn tiền sau chiết khấu, tiền chiết khấu tính = 0"*.
+- Sổ lưu đơn giá SAU giảm (`unit_price`) + khoản giảm dòng để ghi nhớ (`line_discount`); `subtotal` là số sau giảm giá cả đơn.
+  Bản cũ in "Tổng tiền hàng" = cột Thành tiền cộng lại (đã trừ CK dòng) và dòng chiết khấu CHỈ lấy giảm giá cả đơn — chiết khấu
+  của NV gần như luôn là chiết khấu DÒNG nên dòng ấy ra 0.
+- Một hàm `tongTrenToIn` (`src/components/printing/sales-invoice.tsx`) cho tờ in `SalesInvoice` (hoá đơn POS `/in/hoa-don`, màn
+  quản lý, đơn đặt hàng) và Excel "như mẫu in" (`mauBanHang`): **Tổng tiền hàng** = Σ Đ.giá × SL in trên tờ (cột Thành tiền + cột
+  CK) — TRƯỚC mọi chiết khấu; **Chiết khấu hóa đơn ( )** = Σ cột CK + giảm giá cả đơn (`giamCuaHoaDon`); **Tổng cộng** = `total`.
+  Tiền hàng − chiết khấu = tổng cộng. Cột Thành tiền từng dòng vẫn SAU CK dòng (Đ.giá × SL − CK) — như khối tiền POS / Cộng tiền
+  của màn hoá đơn (Tổng tiền hàng → Giảm giá dòng → Giảm giá đơn).
+- Có thuế: các dòng quy về giá gồm thuế (`grossUpLines`), CK dòng nhân cùng tỉ lệ; giảm đơn không nhân (khoản trừ sau thuế như POS).
+- Hạ giá thẳng ở ô Đơn giá màn Xuất hàng / Sửa HĐ (không qua ô Giảm giá) thì sổ KHÔNG ghi là CK dòng (`toDraft` chỉ chia
+  `line_discount` của đơn theo SL) → tờ in hiện giá mới ở cột Đ.giá, CK 0. Ở màn ĐƠN thì mọi giá dưới giá bảng đều là CK dòng.
+- Bộ thử: `tests/in-hoa-don-chiet-khau.test.ts` (tờ in dựng thật, Excel, 200 bộ số ngẫu nhiên có thuế + giảm đơn),
+  `e2e/in-hoa-don-chiet-khau.spec.ts` (POS, quản lý, đơn đặt hàng, hoá đơn chỉ có CK dòng).
+
 ### Tờ in hoá đơn / đơn đặt hàng: câu "Lưu ý" + giờ tạo hoá đơn + mã QR chuyển khoản
 Chủ nhà 10/11/2026: *"thêm cho tao vào dưới bảng đơn hàng/hóa đơn : Lưu ý: Khách hàng thanh toán bằng tiền mặt và chỉ chuyển
 khoản vào số tài khoản của NPP: … Thêm vào cạnh ngày hóa đơn giờ tạo hóa đơn."*

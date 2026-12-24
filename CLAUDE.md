@@ -565,6 +565,11 @@ Chủ nhà 13/11/2026: *"Sửa Nvbh chỉ được xem doanh số tổng bán (n
   Sửa luật xem đơn thì sửa cả hai chỗ — bộ thử so MỌI cặp người × đơn: `scripts/sql/thu-262-nvbh-chi-xem-don-cua-minh.sql`
   (bước 0 đưa sổ về bản cũ để tái hiện lỗi; bước 17 thân hàm `\r\n` như sổ thật). Khách làm chung: mỗi NV chỉ thấy đơn MÌNH bán (chi tiết khách, hàng hay mua, Đặt
   lại); "Hàng khách đã lấy" (mig 246, chỉ số lượng) không đổi.
+- **Bậc KPI / thưởng số đơn: nhân viên chỉ xem của mình** (chủ nhà 24/12/2026, mig 269: *"không xem được"*): `salary_kpi_tiers`,
+  `salary_order_count_bonus_configs` — chủ / quản lý / kế toán đọc cả NPP, vai khác `user_id = mình` (như
+  `monthly_activity_bonuses`). Bộ thử: `scripts/sql/thu-269-bac-kpi-chi-cua-minh.sql`.
+- **Mã chống gửi trùng luôn qua `sinhUuid`** (`src/lib/ma-uuid.ts`), đừng gọi thẳng `crypto.randomUUID`: iPhone dưới iOS 15.4 và
+  trang HTTP không có hàm ấy; chuỗi tự ghép không phải uuid → máy chủ trả 22P02, đơn không gửi được. `tests/ma-uuid.test.ts`.
 - **Ô quyền riêng** (chủ nhà 20/10/2026: *"Kiểm tra lại sao tk nhân viên bán hàng lại có bàn giao khách nhỉ"*): tính năng
   khai `defaultRoles` (Bàn giao khách, Công nợ NCC, Phiếu thu, `reports.*`…) **không** thừa hưởng mô-đun cha — dòng
   `role_permissions` của mô-đun và quyền riêng từng người ở mô-đun **không mở** được nó (thu cả mô-đun của một người thì

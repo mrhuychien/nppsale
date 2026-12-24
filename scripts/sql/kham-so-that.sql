@@ -1218,4 +1218,12 @@ SELECT 107, 'Mig 268 (Sổ nhớ chiết khấu theo % + Xuất hàng giữ gi�
               AND round(d.hang) - round(coalesce(so.subtotal, 0)) > greatest(1, d.n)
               AND round(h.hang) - round(coalesce(si.subtotal, 0)) <= greatest(1, h.n)) t107
     WHERE t107.giam > 0)
+UNION ALL
+-- 108. Mig 269 — nhân viên chỉ xem bậc KPI / thưởng số đơn của mình.
+SELECT 108, 'Mig 269 (Nhân viên chỉ xem bậc KPI / thưởng số đơn của mình)',
+  CASE WHEN (SELECT count(*) FROM pg_policies
+              WHERE schemaname = 'public' AND tablename IN ('salary_kpi_tiers', 'salary_order_count_bonus_configs')
+                AND cmd = 'SELECT' AND qual LIKE '%auth.uid()%' AND qual LIKE '%user_role()%') = 2
+       THEN 'OK — đã vá' ELSE 'CHƯA — chạy migration 269 (nhân viên đọc được mức thưởng của người khác)' END,
+  NULL
 ) t ORDER BY stt;

@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useRef } from "react"
+import { sinhUuid } from "@/lib/ma-uuid"
 
 /**
  * Khoá chống gửi trùng cho MỘT lần lập chứng từ (mig 215, `cash_receipts.client_key`).
@@ -11,13 +12,7 @@ import { useCallback, useRef } from "react"
  */
 export function useKhoaGui() {
   const ref = useRef<string>("")
-  if (!ref.current) ref.current = taoKhoa()
-  const doi = useCallback(() => { ref.current = taoKhoa() }, [])
+  if (!ref.current) ref.current = sinhUuid()
+  const doi = useCallback(() => { ref.current = sinhUuid() }, [])
   return { lay: () => ref.current, doi }
-}
-
-function taoKhoa(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }

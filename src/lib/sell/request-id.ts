@@ -1,3 +1,5 @@
+import { sinhUuid } from "@/lib/ma-uuid"
+
 /**
  * Mã chống lặp (`client_request_id`) cho một lần gửi đơn.
  *
@@ -21,7 +23,5 @@ export function layMaChongLap(truoc: MaChongLap | null, key: string, sinh: () =>
 }
 
 export function sinhMaChongLap(): string {
-  return typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return sinhUuid()
 }

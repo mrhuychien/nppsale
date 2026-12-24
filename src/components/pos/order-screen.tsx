@@ -110,6 +110,7 @@ import { DocPeople } from "@/components/pos/doc-people"
 import { RelatedDocs } from "@/components/orders/related-docs"
 import type { SellProduct } from "@/lib/sell/ref-data"
 import { donLenDau, themLenDau } from "@/lib/pos/them-dong"
+import { sinhMaChongLap } from "@/lib/sell/request-id"
 
 export interface OrderScreenProps {
   /** `lap` = đơn mới hoặc phiếu tạm. `sua` = đơn đã lưu, mở ra sửa. */
@@ -228,11 +229,7 @@ export function OrderScreen({ mode, orderId = null }: OrderScreenProps) {
    * mạng là một đơn thứ hai. Lưu xong (có `orderId`) thì mã này không
    * còn được dùng nữa vì đường lưu đổi sang `applyOrderEdit`.
    */
-  const clientRequestId = useRef(
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  )
+  const clientRequestId = useRef(sinhMaChongLap())
 
   /**
    * ⚠ THIẾT LẬP ĐỌC TỪ `localStorage` SAU LẦN VẼ ĐẦU. Khởi tạo state
